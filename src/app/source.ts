@@ -18,6 +18,13 @@ export interface LiveConfig {
   foodRate: number;
   mutationRate: number;
   decomposeProb: number;
+  /** Running cost per tick of one cell, and the surcharges for the organs.
+   *  These decide which of the two attractors a world falls into, so they are
+   *  the knobs most worth having under a finger. */
+  cellCost: number;
+  muscleCost: number;
+  mouthCost: number;
+  sensorCost: number;
 }
 
 export interface Source {
@@ -119,8 +126,25 @@ export class LocalSource implements Source {
 }
 
 /** One place that knows which config fields a slider is allowed to touch. */
-export function applyLive(cfg: { food: { ratePerSecond: number }; mutation: { rate: number }; energy: { decomposeProb: number } }, live: LiveConfig): void {
+export function applyLive(
+  cfg: {
+    food: { ratePerSecond: number };
+    mutation: { rate: number };
+    energy: {
+      decomposeProb: number;
+      metabolismPerCell: number;
+      metabolismPerMuscle: number;
+      metabolismPerMouth: number;
+      metabolismPerSensor: number;
+    };
+  },
+  live: LiveConfig,
+): void {
   cfg.food.ratePerSecond = live.foodRate;
   cfg.mutation.rate = live.mutationRate;
   cfg.energy.decomposeProb = live.decomposeProb;
+  cfg.energy.metabolismPerCell = live.cellCost;
+  cfg.energy.metabolismPerMuscle = live.muscleCost;
+  cfg.energy.metabolismPerMouth = live.mouthCost;
+  cfg.energy.metabolismPerSensor = live.sensorCost;
 }

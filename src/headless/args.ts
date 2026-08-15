@@ -75,7 +75,19 @@ export function parseArgs(argv: string[]): CliOptions {
     mutation: { rate: num('mut', 1) },
     // Off by default. It is what produces the sessile mouth-covered blob; the
     // flag is here so the comparison stays one command away.
-    energy: { decomposeProb: num('decompose', 0) },
+    //
+    // The running costs are here for the same reason. Whether a world evolves
+    // swimmers or blobs is decided by what motion costs relative to eating, and
+    // that question can only be settled over a million ticks across several
+    // seeds -- so it has to be answerable from the command line, not only from
+    // a slider.
+    energy: {
+      decomposeProb: num('decompose', 0),
+      metabolismPerCell: num('cellcost', base.energy.metabolismPerCell),
+      metabolismPerMuscle: num('musclecost', base.energy.metabolismPerMuscle),
+      metabolismPerMouth: num('mouthcost', base.energy.metabolismPerMouth),
+      metabolismPerSensor: num('sensorcost', base.energy.metabolismPerSensor),
+    },
   });
 
   const record = flags.get('record') ?? null;
@@ -107,6 +119,17 @@ germline headless
   --foodcap N    maximum food in the water    (default: 6 per creature)
   --mut N        mutation rate multiplier                    (default 1)
   --decompose N  chance each cell of a corpse becomes food     (default 0)
+
+  Running cost per tick. Every cell pays --cellcost; an organ pays that plus
+  its own surcharge. A muscle at the defaults costs 4x a plain cell, which is
+  why motion is rare and mouth-covered blobs are common. Lower --musclecost or
+  raise --mouthcost to shift the balance toward swimmers.
+
+  --cellcost N   per cell, whatever kind it is                (default 0.005)
+  --musclecost N surcharge for a muscle cell                  (default 0.016)
+  --mouthcost N  surcharge for a mouth cell                       (default 0)
+  --sensorcost N surcharge for a sensor cell                      (default 0)
+
   --world WxH    world size in px                            (default 3000x2000)
   --seed N       base seed; world k uses seed+k              (default 1)
   --every N      ticks between stat rows        (default 1000, 250 recording)

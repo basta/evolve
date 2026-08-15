@@ -281,10 +281,16 @@ function isSurfaceSpring(w: World, k: number): boolean {
 /** Metabolic cost per tick. Bigger and more muscular bodies cost more to run. */
 export function metabolism(w: World, s: number): number {
   const e = w.cfg.energy;
+  // Organ terms are surcharges added to the flat per-cell cost, not
+  // replacements for it. Written as additions so that leaving the two new ones
+  // at 0 is arithmetically the expression this used to be, down to the last
+  // bit -- which is what lets the recorded trajectory still match.
   return (
     e.metabolismBase +
     e.metabolismPerCell * w.cr.cellCount[s] +
-    e.metabolismPerMuscle * w.cr.nMuscle[s]
+    e.metabolismPerMuscle * w.cr.nMuscle[s] +
+    e.metabolismPerMouth * w.cr.nMouth[s] +
+    e.metabolismPerSensor * w.cr.nSensor[s]
   );
 }
 

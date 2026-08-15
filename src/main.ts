@@ -177,12 +177,16 @@ const tabs = new Tabs(
 );
 // Pause, speed and the sliders all become messages to the source; nothing on
 // this side of the seam decides how many ticks happen.
-new Controls(
+const controls = new Controls(
   document.getElementById('controls') as HTMLElement,
   {
     foodRate: world.cfg.food.ratePerSecond,
     mutationRate: world.cfg.mutation.rate,
     decomposeProb: world.cfg.energy.decomposeProb,
+    cellCost: world.cfg.energy.metabolismPerCell,
+    muscleCost: world.cfg.energy.metabolismPerMuscle,
+    mouthCost: world.cfg.energy.metabolismPerMouth,
+    sensorCost: world.cfg.energy.metabolismPerSensor,
   },
   (s) => {
     source.setPaused(s.paused);
@@ -375,6 +379,7 @@ function frame(now: number): void {
   if (now - lastHud >= 160) {
     lastHud = now;
     hud.update(snapshot(world), fps);
+    controls.setRate(source.ticksPerSec, world.cfg.tickRate);
     // Rebuilding a hidden panel's DOM six times a second is pure waste.
     if (tabs.active === 'inspect') inspector.update(world);
     gallery.sample(world);

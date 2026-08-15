@@ -38,7 +38,12 @@
       #top .k { color: var(--dim); }
       #top .v { color: var(--ink); min-width: 3ch; }
 
-      #controls { bottom: 10px; left: 10px; display: flex; gap: 14px; align-items: center; }
+      #controls { bottom: 10px; left: 10px; display: flex; flex-direction: column; gap: 6px; }
+      #controls .row { display: flex; gap: 14px; align-items: center; }
+      #controls .k { color: var(--dim); }
+      #controls .rate { color: var(--dim); min-width: 5ch; }
+      /* The machine cannot keep up with the speed that was asked for. */
+      #controls .rate.lagging { color: #ffb454; }
       #controls button {
         font: inherit;
         color: var(--ink);

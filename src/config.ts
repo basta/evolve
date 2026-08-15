@@ -110,10 +110,29 @@ export interface Config {
     hueDrift: number; // [spec] +/- ~7 degrees per generation
   };
   energy: {
-    /** Metabolism per tick = base + perCell*n + perMuscle*m. [spec] */
+    /**
+     * Metabolism per tick = base + perCell*n + perMuscle*m + perMouth*o +
+     * perSensor*s. [spec] covered the first three.
+     *
+     * `perCell` is paid by every cell whatever it is; the rest are *surcharges*
+     * on top of it for a particular organ. So the running cost of one muscle
+     * cell is perCell + perMuscle, and at the defaults that is 0.021 against a
+     * plain cell's 0.005 -- a muscle costs four times what it sits next to.
+     *
+     * That ratio is the main dial on which of the two attractors a world finds.
+     * Motion is expensive and mouths, by default, are free beyond the base, so
+     * a world left alone drifts toward the sessile mouth-covered blob. Lowering
+     * `perMuscle` or raising `perMouth` pushes it back toward swimmers. Both are
+     * live sliders for exactly that reason -- and neither is a fitness function:
+     * they change what living costs, not who is judged good at it.
+     */
     metabolismBase: number;
     metabolismPerCell: number;
     metabolismPerMuscle: number;
+    /** Surcharges, 0 by default: at the defaults an eating or sensing cell
+     *  costs no more to run than a structural one. */
+    metabolismPerMouth: number;
+    metabolismPerSensor: number;
     /** Energy a newborn starts with before its first meal is a share of the
      *  parent's: child 42%, parent keeps 40%, 18% is lost. [spec] */
     childShare: number;
@@ -304,6 +323,8 @@ export function defaultConfig(): Config {
       metabolismBase: 0.01,
       metabolismPerCell: 0.005,
       metabolismPerMuscle: 0.016,
+      metabolismPerMouth: 0,
+      metabolismPerSensor: 0,
       childShare: 0.42,
       parentShare: 0.4,
       birthDistance: 55,
