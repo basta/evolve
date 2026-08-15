@@ -14,6 +14,10 @@
  *            eyeball the drag model when tuning it
  *   ?run=DIR a recorded headless run: the timeline spans the whole run, and
  *            dropping the playhead loads that world and carries on from it
+ *
+ * A live world keeps a rewind buffer either way (`app/history.ts`), so the last
+ * few minutes can be played back after the fact -- the thing you noticed too
+ * late is usually the thing worth watching.
  */
 
 import { defaultConfig, foodCapForWorld } from './config.ts';
@@ -38,6 +42,7 @@ import { Inspector } from './ui/inspector.ts';
 import { Gallery } from './ui/gallery.ts';
 import { Tabs } from './ui/tabs.ts';
 import { Timeline } from './ui/timeline.ts';
+import { LiveModel, RunModel } from './ui/series.ts';
 
 const params = new URLSearchParams(location.search);
 const LAB = params.has('lab');
@@ -195,11 +200,47 @@ const controls = new Controls(
   },
 );
 
+/**
+ * One timeline, two spans.
+ *
+ * A recorded run has its whole trajectory on disk and seeks by fetching a
+ * checkpoint; a live world has its last few minutes in the worker's rewind
+ * buffer and seeks without leaving the machine. Same graph, same drag, and in
+ * both cases dropping the playhead resumes the *actual* ticks from there rather
+ * than playing a recording of them.
+ */
 const timelineEl = document.getElementById('timeline') as HTMLElement;
 let timeline: Timeline | null = null;
+let liveModel: LiveModel | null = null;
+/** The tick a drag has asked for, flushed once per frame. */
+let pendingSeek = -1;
 if (run) {
   timelineEl.classList.add('open');
-  timeline = new Timeline(timelineEl, run.manifest, (tick) => void seek(tick));
+  timeline = new Timeline(timelineEl, new RunModel(run.manifest), (tick) => void seek(tick));
+} else if (!LAB) {
+  timelineEl.classList.add('open');
+  liveModel = new LiveModel();
+  timeline = new Timeline(
+    timelineEl,
+    liveModel,
+    (tick) => {
+      // A drag fires on every pointer event; only the last one per frame can
+      // possibly be seen, and each of the others would cost the worker a
+      // checkpoint load it is about to throw away.
+      pendingSeek = tick;
+    },
+    { tickRate: world.cfg.tickRate, onLive: () => source.goLive() },
+  );
+}
+
+/** Jump back `REWIND_SECONDS` from the present -- the keyboard shortcut for
+ *  dragging the playhead left, which is what you want when the thing worth
+ *  looking at has already happened. */
+const REWIND_SECONDS = 30;
+
+function rewind(): void {
+  if (!liveModel) return;
+  pendingSeek = Math.max(0, source.liveTick - Math.round(REWIND_SECONDS * world.cfg.tickRate));
 }
 
 // --- seeking ---------------------------------------------------------------
@@ -325,6 +366,8 @@ canvas.addEventListener(
 );
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R') return rewind();
+  if (e.key === 'l' || e.key === 'L') return source.goLive();
   if (e.key === '+' || e.key === '=') zoomCentre(1.25);
   else if (e.key === '-' || e.key === '_') zoomCentre(1 / 1.25);
   else if (e.key === '0') {
@@ -352,6 +395,7 @@ function sprinkleAt(offsetX: number, offsetY: number, n: number): void {
 // --- loop ------------------------------------------------------------------
 
 let lastHud = 0;
+let lastLiveTick = 0;
 let frames = 0;
 let fpsClock = performance.now();
 let fps = 0;
@@ -359,6 +403,10 @@ let fps = 0;
 let lastFrame = performance.now();
 
 function frame(now: number): void {
+  if (pendingSeek >= 0) {
+    source.seek(pendingSeek);
+    pendingSeek = -1;
+  }
   source.frame();
 
   const view = cameraView(cam, canvas.width, canvas.height);
@@ -378,11 +426,22 @@ function frame(now: number): void {
   }
   if (now - lastHud >= 160) {
     lastHud = now;
-    hud.update(snapshot(world), fps);
+    const snap = snapshot(world);
+    hud.update(snap, fps);
     controls.setRate(source.ticksPerSec, world.cfg.tickRate);
+    // The present moving *backwards* is a fork: something was done during a
+    // replay, so the future that had been recorded no longer happens and the
+    // ids the roster is holding are about to be issued again to other animals.
+    if (source.liveTick < lastLiveTick) {
+      inspector.clear();
+      gallery.reset();
+    }
+    lastLiveTick = source.liveTick;
     // Rebuilding a hidden panel's DOM six times a second is pure waste.
     if (tabs.active === 'inspect') inspector.update(world);
     gallery.sample(world);
+    liveModel?.sample(snap, source.historyStart, source.liveTick);
+    timeline?.refresh();
     timeline?.setPlayhead(world.tick);
     if (timeline && source.seeking) {
       timeline.setStatus(`seeking… ${world.tick.toLocaleString()}`);

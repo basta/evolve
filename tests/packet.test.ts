@@ -71,7 +71,13 @@ function mirrored(ticks: number) {
   const shadow = createWorld(cfg);
   const plan = planPacket(sim.world);
   const buf = allocPacket(plan);
-  writePacket(sim.world, plan, buf, { ticksPerSec: 123, seeking: false });
+  writePacket(sim.world, plan, buf, {
+    ticksPerSec: 123,
+    seeking: false,
+    replaying: true,
+    liveTick: 9999,
+    historyStart: 4321,
+  });
   const meta = applyPacket(shadow, plan, buf);
   return { sim, shadow, meta };
 }
@@ -155,6 +161,11 @@ describe('render packets', () => {
     const { meta } = mirrored(200);
     expect(meta.ticksPerSec).toBe(123);
     expect(meta.seeking).toBe(false);
+    // Where in the recording this frame came from. The rewind buffer lives in
+    // the worker, so the header is the only way the page can label it.
+    expect(meta.replaying).toBe(true);
+    expect(meta.liveTick).toBe(9999);
+    expect(meta.historyStart).toBe(4321);
   });
 
   it('reuses one buffer across frames without drift', () => {
@@ -170,7 +181,13 @@ describe('render packets', () => {
 
     for (let i = 0; i < 12; i++) {
       sim.run(120);
-      writePacket(sim.world, plan, buf, { ticksPerSec: 0, seeking: false });
+      writePacket(sim.world, plan, buf, {
+        ticksPerSec: 0,
+        seeking: false,
+        replaying: false,
+        liveTick: sim.world.tick,
+        historyStart: 0,
+      });
       applyPacket(shadow, plan, buf);
       expect(snapshot(shadow), `frame ${i}`).toEqual(snapshot(sim.world));
     }

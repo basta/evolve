@@ -122,6 +122,26 @@ through a render packet, so drawing can never take time from ticking — and a
 slow tick (a die-off sends `injectImmigrant` through up to 60 developmental
 auditions) is one late packet rather than a dropped frame.
 
+**The timeline under a live world is the same widget a recorded run gets**, over
+the last few minutes instead of the whole run: drag the playhead back and the
+world goes there and carries on from it (`r` jumps back 30s, `l` returns to the
+present). Nothing is recorded frame by frame. The worker keeps a ring of
+whole-world checkpoints every 10 simulated seconds (~440 KB each in a default
+world, up to 1 GB of them — 6.6 simulated hours; a 300-creature world gets 2)
+and *recomputes* the ticks between them, ~35 ms to land anywhere. What you watch
+back is the run itself rather than a video of it, which is also why it can
+simply carry on being the run when it catches up.
+
+Determinism covers the world but not you, so feeding the water and moving a
+slider are recorded alongside the checkpoints and re-applied on the tick they
+landed on; a checkpoint carries the slider positions too, because
+`loadIntoWorld` restores the pools but cannot swap the config the pools were
+shaped from. Doing either *during* a replay forks: the recorded future stops
+being what happens, so it is dropped rather than replayed later over a run it no
+longer belongs to. `tests/rewind.test.ts` asserts the whole thing by comparing
+saved worlds byte for byte, rng counter included — a replay that consumed one
+draw too many is not a near miss, it is a different run.
+
 ### Determinism
 
 Randomness is a pure hash of `(seed, stream, counter)` rather than a mutating

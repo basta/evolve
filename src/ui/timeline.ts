@@ -1,19 +1,25 @@
 /**
- * The run timeline: a graph of the whole recorded run, and a playhead you can
- * drag along it.
+ * The timeline: a graph of a span of ticks, and a playhead you can drag along
+ * it.
+ *
+ * It does not know whether it is showing a finished headless run or the last
+ * few minutes of the world in front of you -- both arrive as a `TimelineModel`,
+ * and dragging the playhead is the same gesture either way. Where those two
+ * differ is only in what a seek costs behind the seam: a run fetches a
+ * checkpoint over the network, a live world already has one in memory.
  *
  * Everything plotted here is a *measurement of* the population, never an input
  * to it. In particular the shaded change band is not a fitness score and
  * nothing in `src/sim` can see it -- it exists so a human can find the ticks
- * where something was happening, in a run too long to watch. It is the mean
+ * where something was happening, in a span too long to watch. It is the mean
  * absolute z-scored first difference across the selected series: high where
  * several measures are moving at once, flat where the world has settled.
  *
- * Series are each normalised to their own range over the run, so their shapes
- * can be compared at all; the hover readout gives the real numbers back.
+ * Series are each normalised to their own range over the window, so their
+ * shapes can be compared at all; the hover readout gives the real numbers back.
  */
 
-import type { RunManifest } from '../headless/manifest.ts';
+import type { TimelineModel } from './series.ts';
 
 interface SeriesSpec {
   key: string;
@@ -33,23 +39,31 @@ const SERIES: SeriesSpec[] = [
 
 const HEIGHT = 86;
 
+/** How the timeline is told about the present, when there is one. */
+export interface LiveOptions {
+  /** Ticks per simulated second, for the "how far back am I" readout. */
+  tickRate: number;
+  onLive: () => void;
+}
+
 export class Timeline {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly readout: HTMLElement;
   private readonly series: SeriesSpec[];
-  private readonly ticks: number[];
+  private readonly liveBtn: HTMLButtonElement | null = null;
   private band: number[] = [];
+  private drawnVersion = -1;
   private playhead = 0;
   private dragging = false;
 
   constructor(
     root: HTMLElement,
-    private readonly manifest: RunManifest,
+    private readonly model: TimelineModel,
     private readonly onSeek: (tick: number) => void,
+    private readonly live: LiveOptions | null = null,
   ) {
-    this.series = SERIES.filter((s) => manifest.series[s.key]?.length).map((s) => ({ ...s }));
-    this.ticks = manifest.series.tick ?? [];
+    this.series = SERIES.filter((s) => model.series[s.key] !== undefined).map((s) => ({ ...s }));
 
     root.replaceChildren();
     const bar = document.createElement('div');
@@ -66,6 +80,15 @@ export class Timeline {
         this.draw();
       });
       bar.append(b);
+    }
+    if (live) {
+      // Getting back to now by dragging means finding the exact right edge.
+      // One button is a kinder way to say "never mind, carry on".
+      this.liveBtn = document.createElement('button');
+      this.liveBtn.className = 'live';
+      this.liveBtn.textContent = 'live';
+      this.liveBtn.addEventListener('click', live.onLive);
+      bar.append(this.liveBtn);
     }
     this.readout = document.createElement('span');
     this.readout.className = 'readout';
@@ -105,6 +128,16 @@ export class Timeline {
     this.draw();
   }
 
+  /** Redraw if the model has moved under us. Cheap to call every frame: a
+   *  finished run never changes, and a live one changes at the rate it is
+   *  sampled, not at the rate it ticks. */
+  refresh(): void {
+    if (this.model.version === this.drawnVersion) return;
+    this.drawnVersion = this.model.version;
+    this.recomputeBand();
+    this.draw();
+  }
+
   setStatus(text: string): void {
     this.readout.textContent = text;
   }
@@ -118,15 +151,18 @@ export class Timeline {
     this.draw();
   }
 
+  private get span(): number {
+    return Math.max(1, this.model.end - this.model.start);
+  }
+
   private xOf(tick: number): number {
-    const span = this.manifest.ticks || 1;
-    return (tick / span) * this.canvas.width;
+    return ((tick - this.model.start) / this.span) * this.canvas.width;
   }
 
   private tickAt(offsetX: number): number {
     const dpr = this.canvas.width / this.canvas.clientWidth;
     const f = Math.min(1, Math.max(0, (offsetX * dpr) / this.canvas.width));
-    return Math.round(f * this.manifest.ticks);
+    return Math.round(this.model.start + f * this.span);
   }
 
   private seekTo(offsetX: number): void {
@@ -134,13 +170,13 @@ export class Timeline {
   }
 
   private hover(offsetX: number): void {
-    const tick = this.tickAt(offsetX);
-    const i = nearestIndex(this.ticks, tick);
+    const ticks = this.model.ticks;
+    const i = nearestIndex(ticks, this.tickAt(offsetX));
     if (i < 0) return;
     const parts = this.series
       .filter((s) => s.on)
-      .map((s) => `${s.label} ${fmt(this.manifest.series[s.key][i])}`);
-    this.setStatus(`t=${this.ticks[i].toLocaleString()}  ${parts.join('  ')}`);
+      .map((s) => `${s.label} ${fmt(this.model.series[s.key][i])}`);
+    this.setStatus(`t=${ticks[i].toLocaleString()}  ${parts.join('  ')}`);
   }
 
   /**
@@ -152,12 +188,12 @@ export class Timeline {
    */
   private recomputeBand(): void {
     const on = this.series.filter((s) => s.on);
-    const n = this.ticks.length;
+    const n = this.model.ticks.length;
     this.band = new Array(n).fill(0);
     if (n < 3 || on.length === 0) return;
 
     for (const s of on) {
-      const v = this.manifest.series[s.key];
+      const v = this.model.series[s.key];
       const sd = stddev(v);
       if (sd === 0) continue;
       for (let i = 1; i < n; i++) this.band[i] += Math.abs(v[i] - v[i - 1]) / sd;
@@ -176,8 +212,10 @@ export class Timeline {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
+    const ticks = this.model.ticks;
     ctx.clearRect(0, 0, w, h);
-    if (this.ticks.length < 2) return;
+    this.drawLiveButton();
+    if (ticks.length < 2) return;
 
     const dpr = h / HEIGHT;
     const pad = 4 * dpr;
@@ -186,17 +224,17 @@ export class Timeline {
     // The change band, behind everything.
     ctx.fillStyle = 'rgba(120, 160, 200, 0.16)';
     ctx.beginPath();
-    ctx.moveTo(this.xOf(this.ticks[0]), h - 6 * dpr);
-    for (let i = 0; i < this.ticks.length; i++) {
-      ctx.lineTo(this.xOf(this.ticks[i]), h - 6 * dpr - this.band[i] * plotH);
+    ctx.moveTo(this.xOf(ticks[0]), h - 6 * dpr);
+    for (let i = 0; i < ticks.length; i++) {
+      ctx.lineTo(this.xOf(ticks[i]), h - 6 * dpr - this.band[i] * plotH);
     }
-    ctx.lineTo(this.xOf(this.ticks[this.ticks.length - 1]), h - 6 * dpr);
+    ctx.lineTo(this.xOf(ticks[ticks.length - 1]), h - 6 * dpr);
     ctx.closePath();
     ctx.fill();
 
     for (const s of this.series) {
       if (!s.on) continue;
-      const v = this.manifest.series[s.key];
+      const v = this.model.series[s.key];
       let lo = Infinity;
       let hi = -Infinity;
       for (const x of v) {
@@ -207,18 +245,18 @@ export class Timeline {
       ctx.strokeStyle = s.color;
       ctx.lineWidth = 1.25 * dpr;
       ctx.beginPath();
-      for (let i = 0; i < this.ticks.length; i++) {
+      for (let i = 0; i < ticks.length; i++) {
         const y = h - 6 * dpr - ((v[i] - lo) / span) * plotH;
-        if (i === 0) ctx.moveTo(this.xOf(this.ticks[i]), y);
-        else ctx.lineTo(this.xOf(this.ticks[i]), y);
+        if (i === 0) ctx.moveTo(this.xOf(ticks[i]), y);
+        else ctx.lineTo(this.xOf(ticks[i]), y);
       }
       ctx.stroke();
     }
 
     // Checkpoints: the ticks that load instantly.
     ctx.fillStyle = 'rgba(86, 216, 224, 0.55)';
-    for (const c of this.manifest.checkpoints) {
-      ctx.fillRect(this.xOf(c.tick) - dpr, h - 5 * dpr, 2 * dpr, 5 * dpr);
+    for (const c of this.model.checkpoints) {
+      ctx.fillRect(this.xOf(c) - dpr, h - 5 * dpr, 2 * dpr, 5 * dpr);
     }
 
     const px = this.xOf(this.playhead);
@@ -228,6 +266,24 @@ export class Timeline {
     ctx.moveTo(px, 0);
     ctx.lineTo(px, h);
     ctx.stroke();
+  }
+
+  /**
+   * How far behind the present the playhead is.
+   *
+   * Worth spelling out in seconds rather than leaving it to the marker's
+   * position: a replay resumes the *actual* recorded ticks, so there is nothing
+   * in the world itself to tell you that what you are watching already
+   * happened.
+   */
+  private drawLiveButton(): void {
+    if (!this.liveBtn || !this.live) return;
+    const behind = (this.model.end - this.playhead) / this.live.tickRate;
+    const back = behind > 0.05;
+    this.liveBtn.classList.toggle('on', back);
+    this.liveBtn.textContent = back
+      ? `live −${behind < 9.95 ? behind.toFixed(1) : behind.toFixed(0)}s`
+      : 'live';
   }
 }
 

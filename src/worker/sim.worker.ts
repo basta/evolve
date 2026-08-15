@@ -17,7 +17,7 @@
 import type { Config } from '../config.ts';
 import { Sim } from '../sim/world.ts';
 import { loadIntoWorld, readSaveHeader } from '../sim/persist.ts';
-import { applyLive } from '../app/source.ts';
+import { Rewind } from '../app/history.ts';
 import { planPacket, writePacket } from './packet.ts';
 import type { PacketPlan } from './packet.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
@@ -31,6 +31,9 @@ const scope = self as unknown as {
 
 let sim: Sim | null = null;
 let plan: PacketPlan | null = null;
+/** The recent past, kept here rather than on the page: the ticks it is made of
+ *  are recomputed, and recomputing them on the main thread would be a freeze. */
+const rewind = new Rewind();
 let paused = false;
 let speed = 1;
 let runToTick = -1;
@@ -55,6 +58,7 @@ function init(cfg: Config, bootstrap: boolean, save: ArrayBuffer | null): void {
   sim = new Sim(cfg);
   if (save) loadIntoWorld(save, sim.world);
   else if (bootstrap) sim.bootstrap();
+  rewind.reset(sim.world);
   plan = planPacket(sim.world);
   post({ t: 'ready', cfg });
 }
@@ -69,14 +73,14 @@ function pump(): void {
     // A seek is not paced by the display; it goes as fast as it can and simply
     // takes as many frames as it takes.
     while (sim.world.tick < runToTick && performance.now() - start < BUDGET_MS) {
-      sim.tick();
+      rewind.step(sim);
       ran++;
     }
     if (sim.world.tick >= runToTick) runToTick = -1;
   } else if (!paused) {
     backlog = Math.min(backlog + speed, speed * 4);
     while (backlog >= 1 && performance.now() - start < BUDGET_MS) {
-      sim.tick();
+      rewind.step(sim);
       backlog--;
       ran++;
     }
@@ -99,7 +103,13 @@ scope.onmessage = (e: MessageEvent<ToWorker>): void => {
       case 'frame': {
         if (!sim || !plan) return;
         pump();
-        writePacket(sim.world, plan, msg.buf, { ticksPerSec, seeking: runToTick >= 0 });
+        writePacket(sim.world, plan, msg.buf, {
+          ticksPerSec,
+          seeking: runToTick >= 0,
+          replaying: rewind.replaying,
+          liveTick: rewind.liveTick,
+          historyStart: rewind.startTick,
+        });
         post({ t: 'frame', buf: msg.buf }, [msg.buf]);
         return;
       }
@@ -111,23 +121,48 @@ scope.onmessage = (e: MessageEvent<ToWorker>): void => {
         speed = msg.speed;
         backlog = 0;
         return;
+      // Feeding and the sliders are the only inputs the world cannot re-derive,
+      // so they go through the rewind buffer: it applies them and records the
+      // tick they landed on, which is what a replay needs to reproduce a span
+      // you were interfering with rather than a span you merely watched.
       case 'config':
-        if (sim) applyLive(sim.world.cfg, msg.live);
+        if (sim) rewind.act(sim, { t: 'config', live: msg.live });
         return;
       case 'sprinkle':
-        sim?.sprinkle(msg.x, msg.y, msg.n, msg.spread);
+        if (sim) {
+          rewind.act(sim, { t: 'sprinkle', x: msg.x, y: msg.y, n: msg.n, spread: msg.spread });
+        }
         return;
       case 'load':
         if (!sim) {
           init(readSaveHeader(msg.save).cfg, false, msg.save);
         } else {
           loadIntoWorld(msg.save, sim.world);
+          // Nothing in the buffer led to this world; keeping it would let a
+          // rewind land in a run that never happened.
+          rewind.reset(sim.world);
           runToTick = -1;
           backlog = 0;
         }
         return;
       case 'runTo':
         runToTick = msg.tick;
+        return;
+      // Both land on a checkpoint here and then catch up through `pump`, on the
+      // same time budget a recorded run's seek uses. Doing the catch-up inside
+      // the message would hold the next frame for as long as it took, which on
+      // a drag is the difference between a scrub and a series of lurches.
+      case 'seek':
+        if (sim) {
+          runToTick = rewind.seek(sim, msg.tick);
+          backlog = 0;
+        }
+        return;
+      case 'live':
+        if (sim) {
+          runToTick = rewind.goLive(sim);
+          backlog = 0;
+        }
         return;
     }
   } catch (err) {

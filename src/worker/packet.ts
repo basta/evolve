@@ -56,6 +56,12 @@ const HEADER = [
   'nextId',
   'ticksPerSec',
   'seeking',
+  'replaying',
+  // The present, and the oldest tick the rewind buffer can still reach. Both
+  // are properties of the *recording*, not of the world, which is why they
+  // travel in the header rather than being read off the shadow world.
+  'liveTick',
+  'historyStart',
 ] as const;
 
 const HEADER_BYTES = 128; // 16 float64 slots, room to grow without a version bump
@@ -99,6 +105,9 @@ export function allocPacket(plan: PacketPlan): ArrayBuffer {
 export interface PacketMeta {
   ticksPerSec: number;
   seeking: boolean;
+  replaying: boolean;
+  liveTick: number;
+  historyStart: number;
 }
 
 export function writePacket(w: World, plan: PacketPlan, buf: ArrayBuffer, meta: PacketMeta): void {
@@ -114,6 +123,9 @@ export function writePacket(w: World, plan: PacketPlan, buf: ArrayBuffer, meta: 
     nextId: w.nextId,
     ticksPerSec: meta.ticksPerSec,
     seeking: meta.seeking ? 1 : 0,
+    replaying: meta.replaying ? 1 : 0,
+    liveTick: meta.liveTick,
+    historyStart: meta.historyStart,
   };
   for (let i = 0; i < HEADER.length; i++) head[i] = values[HEADER[i]];
 
@@ -150,5 +162,11 @@ export function applyPacket(shadow: World, plan: PacketPlan, buf: ArrayBuffer): 
   refreshActive(shadow);
   buildFoodHash(shadow);
 
-  return { ticksPerSec: at('ticksPerSec'), seeking: at('seeking') !== 0 };
+  return {
+    ticksPerSec: at('ticksPerSec'),
+    seeking: at('seeking') !== 0,
+    replaying: at('replaying') !== 0,
+    liveTick: at('liveTick'),
+    historyStart: at('historyStart'),
+  };
 }

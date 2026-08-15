@@ -13,8 +13,9 @@ import type { World } from '../sim/types.ts';
 import { allocPacket, applyPacket, planPacket } from '../worker/packet.ts';
 import type { PacketPlan } from '../worker/packet.ts';
 import type { FromWorker, ToWorker } from '../worker/protocol.ts';
-import { applyLive } from './source.ts';
-import type { LiveConfig, Source } from './source.ts';
+import { applyLive } from './live.ts';
+import type { LiveConfig } from './live.ts';
+import type { Source } from './source.ts';
 
 /** Two in flight and one being drawn is enough to never wait on the worker. */
 const POOL = 3;
@@ -25,6 +26,9 @@ export class WorkerSource implements Source {
   private readonly free: ArrayBuffer[] = [];
   private rate = 0;
   private busy = false;
+  private past = false;
+  private live = 0;
+  private start = 0;
 
   private constructor(
     private readonly worker: Worker,
@@ -40,6 +44,9 @@ export class WorkerSource implements Source {
         const meta = applyPacket(this.world, this.plan, msg.buf);
         this.rate = meta.ticksPerSec;
         this.busy = meta.seeking;
+        this.past = meta.replaying;
+        this.live = meta.liveTick;
+        this.start = meta.historyStart;
         this.free.push(msg.buf);
       } else if (msg.t === 'error') {
         console.error(`simulation worker: ${msg.message}`);
@@ -79,6 +86,20 @@ export class WorkerSource implements Source {
     return this.rate;
   }
 
+  // The rewind buffer lives in the worker, so these are last frame's answers.
+  // A frame of lag on a label is not worth a request/response protocol.
+  get replaying(): boolean {
+    return this.past;
+  }
+
+  get liveTick(): number {
+    return this.live;
+  }
+
+  get historyStart(): number {
+    return this.start;
+  }
+
   frame(): void {
     const buf = this.free.pop();
     if (!buf) return; // still waiting on the worker; draw the state we have
@@ -114,6 +135,18 @@ export class WorkerSource implements Source {
   runTo(tick: number): void {
     this.busy = true;
     this.send({ t: 'runTo', tick });
+  }
+
+  seek(tick: number): void {
+    // Optimistic: dragging the playhead should look like it took immediately,
+    // not one frame later. The worker's answer overwrites this either way.
+    this.past = tick < this.live;
+    this.send({ t: 'seek', tick });
+  }
+
+  goLive(): void {
+    this.past = false;
+    this.send({ t: 'live' });
   }
 
   private send(msg: ToWorker, transfer: Transferable[] = []): void {

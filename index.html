@@ -38,7 +38,27 @@
       #top .k { color: var(--dim); }
       #top .v { color: var(--ink); min-width: 3ch; }
 
-      #controls { bottom: 10px; left: 10px; display: flex; flex-direction: column; gap: 6px; }
+      /* The bottom stack. The timeline and the controls are both bottom-left
+         panels of a height that depends on their contents, so pinning each one
+         at its own offset means one eventually covers the other -- which is
+         what a two-row control panel under an 86px graph did. Stacking them in
+         one flex column instead lets either grow without hiding the other.
+         The column itself is click-through, so panning the water still works
+         in the gaps between the panels. */
+      #bottom {
+        position: fixed;
+        left: 10px;
+        right: 10px;
+        bottom: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: flex-start;
+        pointer-events: none;
+      }
+      #bottom > .panel { position: static; pointer-events: auto; }
+
+      #controls { display: flex; flex-direction: column; gap: 6px; }
       #controls .row { display: flex; gap: 14px; align-items: center; }
       #controls .k { color: var(--dim); }
       #controls .rate { color: var(--dim); min-width: 5ch; }
@@ -170,10 +190,9 @@
       }
       #gallery .scroll::-webkit-scrollbar-track { background: transparent; }
 
+      /* Full width of the stack, unlike the controls, which shrink-wrap. */
       #timeline {
-        left: 10px;
-        right: 10px;
-        bottom: 46px;
+        align-self: stretch;
         display: none;
         padding: 6px 8px 4px;
       }
@@ -189,6 +208,9 @@
         opacity: 0.45;
       }
       #timeline button.on { opacity: 1; border-color: currentColor; }
+      /* The live button counts back from the present, so it needs room to grow
+         without shuffling the series toggles next to it. */
+      #timeline button.live { margin-left: 6px; min-width: 10ch; color: var(--accent); }
       #timeline .readout { color: var(--dim); margin-left: auto; }
       #timeline .graph { display: block; width: 100%; cursor: ew-resize; }
 
@@ -208,15 +230,19 @@
   <body>
     <canvas id="canvas"></canvas>
     <div id="top" class="panel"></div>
-    <div id="controls" class="panel"></div>
     <div id="tabs" class="panel"></div>
     <div id="dock" class="panel">
       <div id="inspector"></div>
       <div id="gallery"></div>
     </div>
-    <div id="timeline" class="panel"></div>
+    <!-- Bottom-left, stacked: the graph above the controls it used to cover. -->
+    <div id="bottom">
+      <div id="timeline" class="panel"></div>
+      <div id="controls" class="panel"></div>
+    </div>
     <div class="hint">
       click a creature &middot; drag to pan &middot; scroll to zoom &middot; shift-drag to feed
+      &middot; r to rewind 30s, l for live
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
