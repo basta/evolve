@@ -159,6 +159,20 @@ export interface FoodArrays {
   items: Int32Array; // food indices, bucket-major
 }
 
+/** Scratch for the contact pass: a spatial index over creature centroids and
+ *  the displacement each body has accumulated. All of it is rebuilt from the
+ *  pools every pass, so none of it is world state and none of it is saved. */
+export interface ContactArrays {
+  cols: number;
+  rows: number;
+  bucketStart: Int32Array; // nBuckets + 1
+  bucketFill: Int32Array; // scratch cursor
+  items: Int32Array; // creature slots, bucket-major
+  /** Accumulated displacement per slot, applied once at the end of the pass. */
+  pushX: Float32Array;
+  pushY: Float32Array;
+}
+
 export interface World {
   cfg: Config;
   tick: number;
@@ -180,6 +194,7 @@ export interface World {
   spring: SpringArrays;
   cr: CreatureArrays;
   food: FoodArrays;
+  contact: ContactArrays;
 
   /** Genome pools, indexed by creature slot. */
   weights: Float32Array;
@@ -299,6 +314,18 @@ export function createWorld(cfg: Config): World {
   };
   for (let i = 0; i < foodCap; i++) food.free[i] = foodCap - 1 - i;
 
+  const ccols = Math.max(1, Math.ceil(cfg.world.width / cfg.contact.bucketSize));
+  const crows = Math.max(1, Math.ceil(cfg.world.height / cfg.contact.bucketSize));
+  const contact: ContactArrays = {
+    cols: ccols,
+    rows: crows,
+    bucketStart: new Int32Array(ccols * crows + 1),
+    bucketFill: new Int32Array(ccols * crows),
+    items: new Int32Array(maxCreatures),
+    pushX: new Float32Array(maxCreatures),
+    pushY: new Float32Array(maxCreatures),
+  };
+
   const freeSlots = new Int32Array(maxCreatures);
   for (let i = 0; i < maxCreatures; i++) freeSlots[i] = maxCreatures - 1 - i;
 
@@ -313,6 +340,7 @@ export function createWorld(cfg: Config): World {
     spring,
     cr,
     food,
+    contact,
     weights: new Float32Array(maxCreatures * N_WEIGHTS),
     scalars: new Float32Array(maxCreatures * N_SCALARS),
     active: new Int32Array(maxCreatures),

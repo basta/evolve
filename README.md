@@ -74,6 +74,7 @@ src/
     develop.ts       one growth step: the GRN runs in every unfrozen cell
     body.ts          allocation and wiring; the only code that changes topology
     physics.ts       Verlet + Jacobi solver + muscle waves + anisotropic drag
+    contact.ts       bodies take up space: overlapping creatures push apart
     food.ts          particles and their counting-sort spatial hash
     sense.ts         nearest-food steering (v0 hack, see below)
     world.ts         the tick: eating, metabolism, death, reproduction

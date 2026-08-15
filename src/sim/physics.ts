@@ -19,6 +19,7 @@
 
 import { MAX_NEIGHBORS } from '../config.ts';
 import { fastSin } from '../core/lut.ts';
+import { contactPass } from './contact.ts';
 import type { Engine } from './engine.ts';
 import { G, cellBase, refreshActive, scalarBase, springBase } from './types.ts';
 import type { World } from './types.ts';
@@ -42,6 +43,10 @@ export class CpuEngine implements Engine {
     }
     dragPass(w);
     wrapBodies(w);
+    // Last, because it works on whole bodies and their centroids, which is what
+    // wrapBodies has just finished computing. Its own displacement can leave a
+    // body a pixel or so outside the world; the next tick's wrap takes it back.
+    contactPass(w);
   }
 }
 

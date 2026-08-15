@@ -73,6 +73,13 @@ export function parseArgs(argv: string[]): CliOptions {
       cap: num('foodcap', foodCapForWorld(base, width, height)),
     },
     mutation: { rate: num('mut', 1) },
+    // Whether bodies take up space is an ecological question -- it decides how
+    // many animals can sit on one patch of food -- so it has to be answerable
+    // over a million ticks from the command line, not only by reading the code.
+    contact: {
+      strength: num('repel', base.contact.strength),
+      interval: num('repelevery', base.contact.interval),
+    },
     // Off by default. It is what produces the sessile mouth-covered blob; the
     // flag is here so the comparison stays one command away.
     //
@@ -119,6 +126,13 @@ germline headless
   --foodcap N    maximum food in the water    (default: 6 per creature)
   --mut N        mutation rate multiplier                    (default 1)
   --decompose N  chance each cell of a corpse becomes food     (default 0)
+
+  Bodies take up space: overlapping creatures are pushed apart, as bounding
+  circles, every few ticks. --repel 0 turns it off and lets them pass through
+  each other, which is how the world behaved before it existed.
+
+  --repel N      fraction of an overlap removed per pass    (default 0.5)
+  --repelevery N ticks between contact passes                 (default 4)
 
   Running cost per tick. Every cell pays --cellcost; an organ pays that plus
   its own surcharge. A muscle at the defaults costs 4x a plain cell, which is

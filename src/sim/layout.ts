@@ -63,9 +63,16 @@ export const DERIVED: ReadonlySet<string> = new Set([
   // `refreshActive` rebuilds this whenever `activeDirty` is set, which a
   // restore sets unconditionally.
   'active',
+  // `contactPass` rebuilds its index and zeroes its accumulators at the top of
+  // every pass, and reads nothing it did not just write.
+  'contact.bucketStart',
+  'contact.bucketFill',
+  'contact.items',
+  'contact.pushX',
+  'contact.pushY',
 ]);
 
-const GROUPS = ['cell', 'spring', 'cr', 'food'] as const;
+const GROUPS = ['cell', 'spring', 'cr', 'food', 'contact'] as const;
 
 /** Every typed array in the world, in a stable order. */
 export function poolFields(w: World): Field[] {

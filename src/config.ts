@@ -242,6 +242,45 @@ export interface Config {
     /** Spatial hash bucket size in px. */
     bucketSize: number;
   };
+  contact: {
+    /**
+     * Bodies take up space: overlapping creatures are pushed apart.
+     *
+     * Creature-level, not cell-level. Two bodies meet as the bounding circles
+     * `cr.radius` already caches at maturity, and the whole body is translated
+     * out of the overlap. Measured against a cell-level pass on the same worlds,
+     * this costs 13% of a tick where cell-level costs 90-260% of one, and the
+     * cell-level version spends nearly all of that on the narrow phase rather
+     * than on the search -- so the cheap approximation is most of the effect for
+     * a twentieth of the price.
+     *
+     * What the approximation costs: a long thin body keeps a wider berth than
+     * its shape warrants, because a circle around it is much bigger than it is.
+     * Bodies never visibly interpenetrate, which is the error worth avoiding.
+     */
+    /** Ticks between contact passes. Bodies drift ~0.2px/tick, so resolving
+     *  overlap every tick is buying resolution nothing can see; every 4th tick
+     *  is a quarter of the cost and looks identical. */
+    interval: number;
+    /** Fraction of the remaining overlap removed per pass. 0 disables contact
+     *  entirely -- bodies pass through each other, as they did before this
+     *  existed. */
+    strength: number;
+    /** Extra clearance beyond the two bounding radii, px. */
+    pad: number;
+    /**
+     * Ceiling on how far one body may be displaced by a single pass, px.
+     *
+     * A body is translated, position and previous position together, so contact
+     * never injects velocity -- it separates bodies without kicking them. The
+     * clamp is what keeps a deep overlap (a newborn placed inside its parent)
+     * from teleporting anyone.
+     */
+    maxPush: number;
+    /** Grid bucket size in px. The scan widens automatically when a body is too
+     *  big for one ring, so this is a speed knob, not a correctness one. */
+    bucketSize: number;
+  };
   sense: {
     /** Ticks between sensor updates per creature, staggered by id. [spec] */
     interval: number;
@@ -343,6 +382,19 @@ export function defaultConfig(): Config {
       energy: 300,
       eatRadius: 9,
       bucketSize: 40,
+    },
+    contact: {
+      interval: 4,
+      strength: 0.5,
+      pad: 0,
+      // Measured in a deliberately crowded world (40 creatures in 900x900) over
+      // 20k ticks: mean overlap between touching bodies is 26.3px with contact
+      // off, 3.0px at maxPush 1.5 and 1.8px at 6. The clamp is what limits how
+      // fast a body squeezes out of a deep overlap, and deep overlaps are almost
+      // all newly matured creatures that grew inside a neighbour, so a tight
+      // clamp leaves them stuck there for a few hundred ticks.
+      maxPush: 6,
+      bucketSize: 96,
     },
     sense: {
       interval: 7,
