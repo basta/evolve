@@ -29,14 +29,23 @@ const pad = (tick: number): string => String(tick).padStart(10, '0');
 export class ArchiveWriter {
   private readonly series: Record<string, number[]> = {};
   private readonly checkpoints: CheckpointRef[] = [];
+  private readonly dir: string;
+  private readonly label: string;
+  private readonly cfg: Config;
+  private readonly ticks: number;
+  private readonly every: number;
 
-  constructor(
-    private readonly dir: string,
-    private readonly label: string,
-    private readonly cfg: Config,
-    private readonly ticks: number,
-    private readonly every: number,
-  ) {
+  // Fields are assigned explicitly rather than declared as constructor
+  // parameter properties. Those are the one piece of TypeScript in common use
+  // that cannot be *erased* -- they need code generated for them -- so a file
+  // using them cannot be loaded by Node's built-in type stripping, which is how
+  // the pool's worker threads end up loading this one. See tests/purity.test.ts.
+  constructor(dir: string, label: string, cfg: Config, ticks: number, every: number) {
+    this.dir = dir;
+    this.label = label;
+    this.cfg = cfg;
+    this.ticks = ticks;
+    this.every = every;
     mkdirSync(dir, { recursive: true });
   }
 

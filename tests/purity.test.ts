@@ -43,6 +43,43 @@ const BANNED: [RegExp, string][] = [
   [/\bnew Worker\b/, 'the worker boundary lives in src/worker'],
 ];
 
+/**
+ * Dirs that have to load in a plain `node` process, with no bundler and no
+ * loader hook. Node strips types rather than compiling them, so anything that
+ * needs code *generated* for it will not load -- and the pool's worker threads
+ * hit exactly that path.
+ */
+const NODE_DIRS = ['src/sim', 'src/core', 'src/headless'];
+
+/** Constructor parameter properties: `constructor(private readonly x: T)`. */
+const PARAM_PROPERTY = /constructor\s*\([^)]*\b(private|public|protected|readonly)\s/s;
+
+describe('erasable typescript', () => {
+  it('uses no syntax that node cannot simply strip', () => {
+    const problems: string[] = [];
+    for (const file of NODE_DIRS.flatMap(sourceFiles)) {
+      const text = readFileSync(file, 'utf8');
+      if (PARAM_PROPERTY.test(text)) {
+        problems.push(
+          `${file}: constructor parameter property. Assign the field in the body ` +
+            `instead -- parameter properties cannot be erased, so this file will ` +
+            `not load under node's type stripping, which is how pool.ts's workers ` +
+            `load it.`,
+        );
+      }
+      // enum and namespace need generated code too; `as const` and plain
+      // objects are the substitutes this project already uses.
+      for (const [pattern, why] of [
+        [/^\s*(export\s+)?enum\s/m, 'use an `as const` object instead of `enum`'],
+        [/^\s*(export\s+)?namespace\s/m, 'use a module instead of `namespace`'],
+      ] as [RegExp, string][]) {
+        if (pattern.test(text)) problems.push(`${file}: ${why}`);
+      }
+    }
+    expect(problems.join('\n')).toBe('');
+  });
+});
+
 describe('simulation purity', () => {
   const files = SIM_DIRS.flatMap(sourceFiles);
 
