@@ -10,14 +10,15 @@
 
 import { MAX_CELLS, Stage } from '../config.ts';
 import type { Config } from '../config.ts';
-import { Rng } from '../core/rng.ts';
-import { wrapCoord, wrapDelta } from '../core/toroid.ts';
+import { wrapCoord } from '../core/toroid.ts';
 import { allocCreature, freeCreature, metabolism } from './body.ts';
 import { finishGrowth, growToMaturity, growthStep, seedCreature } from './develop.ts';
 import { CpuEngine } from './physics.ts';
 import type { Engine } from './engine.ts';
 import { buildFoodHash, findEdibleFood, rainFood, removeFood, spawnFood } from './food.ts';
 import { mutateInto, randomGenome } from './genome.ts';
+import { loadIntoWorld, readSaveHeader } from './persist.ts';
+import { pickCreature } from './query.ts';
 import { senseAll, updateMotion } from './sense.ts';
 import { G, cellBase, createWorld, refreshActive, scalarBase, weightBase } from './types.ts';
 import type { World } from './types.ts';
@@ -28,16 +29,18 @@ import { N_SCALARS, N_WEIGHTS } from '../config.ts';
 export class Sim {
   readonly world: World;
   readonly engine: Engine;
-  private readonly eventRng: Rng;
   /** A private one-creature world used to audition immigrant genomes without
    *  disturbing the real one's clock or physics. Built lazily; most worlds
-   *  above their population floor never need it. */
+   *  above their population floor never need it.
+   *
+   *  It draws from *this* world's rng, never its own, so an audition is part of
+   *  the parent's deterministic stream and the scratch world holds no state a
+   *  restored save would have to reproduce. */
   private scratch: Sim | null = null;
 
   constructor(cfg: Config, engine: Engine = new CpuEngine()) {
     this.world = createWorld(cfg);
     this.engine = engine;
-    this.eventRng = new Rng(cfg.world.seed, 0x5eed, 0);
   }
 
   /** Populate an empty world with filtered immigrants. */
@@ -59,7 +62,7 @@ export class Sim {
 
     this.engine.step(w);
     buildFoodHash(w);
-    rainFood(w, this.eventRng);
+    rainFood(w, this.world.rng);
     this.grow();
     senseAll(w);
     this.eatAndBurn();
@@ -137,7 +140,7 @@ export class Sim {
     const base = cellBase(s);
     const end = base + w.cr.cellCount[s];
     for (let i = base; i < end; i++) {
-      if (this.eventRng.next() < p) spawnFood(w, wrapX(w, c.x[i]), wrapY(w, c.y[i]));
+      if (this.world.rng.next() < p) spawnFood(w, wrapX(w, c.x[i]), wrapY(w, c.y[i]));
     }
     freeCreature(w, s);
     w.deaths++;
@@ -159,7 +162,7 @@ export class Sim {
       const child = allocCreature(w, w.nextId++, cr.gen[s] + 1, cr.id[s]);
       if (child < 0) continue;
 
-      mutateInto(w, s, child, this.eventRng);
+      mutateInto(w, s, child, this.world.rng);
       // 42% to the child, 40% retained: the missing 18% is the cost of
       // reproducing, and it is why unrestrained breeding is not free.
       cr.energy[child] = total * e.childShare;
@@ -167,13 +170,13 @@ export class Sim {
       cr.offspring[s]++;
       cr.hue[child] = w.scalars[scalarBase(child) + G.hue];
 
-      const ang = this.eventRng.next() * Math.PI * 2;
+      const ang = this.world.rng.next() * Math.PI * 2;
       seedCreature(
         w,
         child,
         wrapX(w, cr.cx[s] + Math.cos(ang) * e.birthDistance),
         wrapY(w, cr.cy[s] + Math.sin(ang) * e.birthDistance),
-        this.eventRng.next() * Math.PI * 2,
+        this.world.rng.next() * Math.PI * 2,
       );
       w.births++;
     }
@@ -223,9 +226,9 @@ export class Sim {
     seedCreature(
       w,
       s,
-      this.eventRng.next() * w.cfg.world.width,
-      this.eventRng.next() * w.cfg.world.height,
-      this.eventRng.next() * Math.PI * 2,
+      this.world.rng.next() * w.cfg.world.width,
+      this.world.rng.next() * w.cfg.world.height,
+      this.world.rng.next() * Math.PI * 2,
     );
     w.immigrants++;
     return true;
@@ -238,7 +241,7 @@ export class Sim {
     // The scratch world holds exactly one creature, so its slot is always 0.
     if (sw.cr.alive[0]) freeCreature(sw, 0);
     allocCreature(sw, 1, 0, -1);
-    randomGenome(sw, 0, this.eventRng);
+    randomGenome(sw, 0, this.world.rng);
     seedCreature(sw, 0, sw.cfg.world.width / 2, sw.cfg.world.height / 2, 0);
     growToMaturity(sw, 0, scratch.engine);
     return (
@@ -261,30 +264,29 @@ export class Sim {
     for (let i = 0; i < n; i++) {
       spawnFood(
         this.world,
-        x + (this.eventRng.next() - 0.5) * spread,
-        y + (this.eventRng.next() - 0.5) * spread,
+        x + (this.world.rng.next() - 0.5) * spread,
+        y + (this.world.rng.next() - 0.5) * spread,
       );
     }
   }
 
   /** Nearest creature to a point, for click-to-inspect. */
   pick(x: number, y: number, maxDist: number): number {
-    const w = this.world;
-    refreshActive(w);
-    let best = -1;
-    let best2 = maxDist * maxDist;
-    for (let a = 0; a < w.activeCount; a++) {
-      const s = w.active[a];
-      const dx = wrapDelta(w.cr.cx[s] - x, w.cfg.world.width);
-      const dy = wrapDelta(w.cr.cy[s] - y, w.cfg.world.height);
-      const d2 = dx * dx + dy * dy;
-      if (d2 < best2) {
-        best2 = d2;
-        best = s;
-      }
-    }
-    return best;
+    return pickCreature(this.world, x, y, maxDist);
   }
+}
+
+/**
+ * Rebuild a runnable simulation from a save.
+ *
+ * To restore into a world that is already running -- scrubbing a timeline, for
+ * instance -- call `loadIntoWorld(buf, sim.world)` directly instead; it reuses
+ * the pools rather than allocating a fresh set per seek.
+ */
+export function restoreSim(buf: ArrayBuffer, engine: Engine = new CpuEngine()): Sim {
+  const sim = new Sim(readSaveHeader(buf).cfg, engine);
+  loadIntoWorld(buf, sim.world);
+  return sim;
 }
 
 function copyGenome(from: World, fromSlot: number, to: World, toSlot: number): void {

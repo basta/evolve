@@ -10,10 +10,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { configWith } from '../src/config.ts';
 import { Sim } from '../src/sim/world.ts';
-import { fitView, render, screenToWorld } from '../src/render/renderer.ts';
+import { DOT_SCALE, fitView, render, screenToWorld } from '../src/render/renderer.ts';
+import type { View } from '../src/render/renderer.ts';
+
+const count = (calls: string[], name: string): number =>
+  calls.filter((c) => c === name).length;
 
 function stubContext() {
   const calls: string[] = [];
+  /** x of every arc centre, so wrapped copies can be told apart by position. */
+  const arcX: number[] = [];
   const rec =
     (name: string) =>
     (...args: unknown[]) => {
@@ -22,10 +28,12 @@ function stubContext() {
           throw new Error(`${name} received a non-finite coordinate: ${a}`);
         }
       }
+      if (name === 'arc') arcX.push(args[0] as number);
       calls.push(name);
     };
   const ctx = {
     calls,
+    arcX,
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 0,
@@ -44,7 +52,7 @@ function stubContext() {
     scale: rec('scale'),
     setLineDash: rec('setLineDash'),
   };
-  return ctx as unknown as CanvasRenderingContext2D & { calls: string[] };
+  return ctx as unknown as CanvasRenderingContext2D & { calls: string[]; arcX: number[] };
 }
 
 function liveWorld(ticks: number) {
@@ -116,6 +124,61 @@ describe('renderer', () => {
     expect([...w.cr.energy]).toEqual([...before.energy]);
     expect(w.tick).toBe(before.tick);
     expect(w.food.count).toBe(before.food);
+  });
+
+  it('draws far less when zoomed into a corner than when showing everything', () => {
+    const sim = liveWorld(3000);
+    const fitted = stubContext();
+    render(fitted, sim.world, fitView(sim.world, 1200, 800), -1, 1200, 800);
+
+    // A 200x133 window onto a 900x600 world: about 5% of the area.
+    const zoomed = stubContext();
+    const v: View = { scale: 6, offsetX: -450 * 6 + 600, offsetY: -300 * 6 + 400 };
+    render(zoomed, sim.world, v, -1, 1200, 800);
+
+    expect(count(fitted.calls, 'moveTo')).toBeGreaterThan(200);
+    expect(count(zoomed.calls, 'moveTo')).toBeLessThan(count(fitted.calls, 'moveTo'));
+  });
+
+  it('collapses bodies to dots below the detail threshold', () => {
+    const sim = liveWorld(3000);
+    const detailed = stubContext();
+    render(detailed, sim.world, fitView(sim.world, 1200, 800), -1, 1200, 800);
+    expect(count(detailed.calls, 'lineTo')).toBeGreaterThan(0);
+
+    const far = stubContext();
+    render(far, sim.world, { scale: DOT_SCALE / 2, offsetX: 0, offsetY: 0 }, -1, 1200, 800);
+    // No springs at all -- every body is a single arc in its lineage hue, so
+    // the two strokes per creature the skeleton costs disappear entirely.
+    expect(count(far.calls, 'lineTo')).toBe(0);
+    expect(count(far.calls, 'stroke')).toBe(0);
+    expect(count(far.calls, 'arc')).toBeGreaterThan(0);
+    expect(count(detailed.calls, 'stroke')).toBeGreaterThan(0);
+  });
+
+  it('batches every mature cell into one path per type, not per creature', () => {
+    const sim = liveWorld(3000);
+    const ctx = stubContext();
+    render(ctx, sim.world, fitView(sim.world, 1200, 800), -1, 1200, 800);
+    // Four cell types plus one path for the food, whatever the population is.
+    expect(sim.world.population).toBeGreaterThan(5);
+    expect(count(ctx.calls, 'fill')).toBeLessThanOrEqual(5);
+  });
+
+  it('draws the wrapped copy of the world a view straddling the seam reveals', () => {
+    const sim = liveWorld(3000); // 900x600 world
+    // Centred on the interior: one copy of the water, plus the background.
+    const inside = stubContext();
+    render(inside, sim.world, { scale: 2, offsetX: -450 * 2 + 600, offsetY: -300 * 2 + 400 }, -1, 1200, 800);
+    expect(count(inside.calls, 'fillRect')).toBe(2);
+
+    // Centred on x = 0: the view runs off the left edge, so the world's right
+    // edge has to be drawn again, shifted.
+    const seam = stubContext();
+    render(seam, sim.world, { scale: 2, offsetX: 600, offsetY: -300 * 2 + 400 }, -1, 1200, 800);
+    expect(count(seam.calls, 'fillRect')).toBe(3);
+    // Content from beyond the seam lands at negative world x.
+    expect(seam.arcX.some((x) => x < 0)).toBe(true);
   });
 
   it('does not warn or log', () => {

@@ -10,20 +10,38 @@
 import { CELL_TYPE_NAMES, Stage } from '../config.ts';
 import { CellType } from '../config.ts';
 import { TYPE_COLORS } from '../render/renderer.ts';
+import { slotOfId } from '../sim/query.ts';
 import { G, cellBase, scalarBase } from '../sim/types.ts';
 import type { World } from '../sim/types.ts';
 
 export class Inspector {
   private slot = -1;
+  /**
+   * The selection is really an *id*, not a slot.
+   *
+   * A slot freed by a death is reused by the next birth, potentially in the
+   * same tick, so holding a slot across frames means the panel can silently
+   * start describing a different animal under the old header. Holding the id
+   * and re-resolving the slot each update makes that impossible, and matters
+   * more now that the state being read is a frame behind the simulation.
+   */
+  private id = -1;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly onClose: () => void,
   ) {}
 
-  select(slot: number): void {
+  select(slot: number, id: number): void {
     this.slot = slot;
+    this.id = id;
     this.root.classList.toggle('open', slot >= 0);
+  }
+
+  clear(): void {
+    this.slot = -1;
+    this.id = -1;
+    this.root.classList.remove('open');
   }
 
   get selected(): number {
@@ -31,13 +49,17 @@ export class Inspector {
   }
 
   update(w: World): void {
+    if (this.id < 0) return;
+    // Re-resolve every frame: the slot may have moved, or been taken over.
+    if (this.slot < 0 || !w.cr.alive[this.slot] || w.cr.id[this.slot] !== this.id) {
+      this.slot = slotOfId(w, this.id);
+    }
     const s = this.slot;
-    if (s < 0) return;
-    if (!w.cr.alive[s]) {
+    if (s < 0) {
       // The creature died while selected. Say so rather than silently showing
       // whatever moved into its slot.
       this.root.replaceChildren(el('h2', 'creature — died'));
-      this.slot = -1;
+      this.id = -1;
       setTimeout(() => {
         this.root.classList.remove('open');
         this.onClose();
@@ -55,8 +77,7 @@ export class Inspector {
     const close = el('span', '×');
     close.className = 'close';
     close.addEventListener('click', () => {
-      this.slot = -1;
-      this.root.classList.remove('open');
+      this.clear();
       this.onClose();
     });
     head.append(close);

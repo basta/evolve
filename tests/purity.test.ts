@@ -32,6 +32,15 @@ const BANNED: [RegExp, string][] = [
   [/\bdocument\b/, 'the simulation must run headless'],
   [/\brequestAnimationFrame\b/, 'the simulation must run render-independent'],
   [/\bcanvas\b/i, 'rendering belongs in src/render'],
+  // The simulation runs *inside* a worker; it must not know it is in one. If
+  // the pools ever became SharedArrayBuffer-backed, or a tick started posting
+  // messages, the same code would stop being portable to a Rust or wasm port --
+  // and `createWorld` would quietly become allocator-aware.
+  [/\bSharedArrayBuffer\b/, 'the pools must stay plain typed arrays'],
+  [/\bAtomics\b/, 'the Jacobi solver is designed to need no atomics'],
+  [/\bpostMessage\b/, 'the worker boundary lives in src/worker'],
+  [/\bself\b/, 'the worker boundary lives in src/worker'],
+  [/\bnew Worker\b/, 'the worker boundary lives in src/worker'],
 ];
 
 describe('simulation purity', () => {

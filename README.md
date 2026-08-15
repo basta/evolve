@@ -78,9 +78,15 @@ src/
     sense.ts         nearest-food steering (v0 hack, see below)
     world.ts         the tick: eating, metabolism, death, reproduction
     lab.ts           the hand-built swimmer
+    persist.ts       saving and restoring a world, exactly
+    layout.ts        the pool inventory a save enumerates
+    query.ts         read-only queries (picking) that need no Sim
   render/          canvas 2D, reads the sim's arrays directly, never writes
-  ui/              HUD, controls, inspector — plain DOM
-  headless/        single-world runner, worker pool, bench, trajectory recorder
+    camera.ts        pan/zoom; culling and LOD live in the renderer
+  worker/          the sim off the main thread, and the render packet
+  app/             what the page talks to: a Source, and the run-bundle reader
+  ui/              HUD, controls, inspector, timeline — plain DOM
+  headless/        single-world runner, worker pool, bench, recorder, archives
 ```
 
 The world is a set of preallocated typed arrays. Creature slot `s` owns cells
@@ -90,7 +96,31 @@ allocates and nothing touches an object graph. The renderer and the inspector
 read those same arrays — no scene graph, no mirroring.
 
 `npm test` includes a check that `src/sim` and `src/core` contain no browser
-globals, no wall-clock time, and no `Math.random`.
+globals, no wall-clock time, no `Math.random`, and nothing that would tie them
+to a worker (`postMessage`, `Atomics`, `SharedArrayBuffer`). The simulation runs
+*inside* a worker and must not know it.
+
+### Looking at it
+
+The browser view is a camera over a world that no longer has to fit the screen.
+Drag to pan, scroll to zoom under the cursor, shift-drag to feed, click a
+creature to inspect it; `+`/`-`/`0` zoom in, out and to fit. `?pop=`,
+`?world=WxH` and `?seed=` size the world, with food density and rain rate
+derived rather than set by hand.
+
+Off-screen work is skipped: creatures are culled by centroid and radius, and
+food is walked through the simulation's own bucket hash so particles outside the
+view are never visited. That saves nothing when the whole world is on screen, so
+detail is dropped by zoom instead — springs first, then whole bodies, which
+collapse to one dot each batched into a handful of fills. Cells are batched by
+*type* across every visible body at all zoom levels, which is free: it took the
+default view of a 600-creature world from 2,945 canvas path submissions to
+1,602 without changing a pixel.
+
+The simulation itself runs in a worker and is mirrored into a *shadow* `World`
+through a render packet, so drawing can never take time from ticking — and a
+slow tick (a die-off sends `injectImmigrant` through up to 60 developmental
+auditions) is one late packet rather than a dropped frame.
 
 ### Determinism
 
@@ -226,6 +256,57 @@ npm run evolve -- [options]
 
 One row per world per `--every` ticks, with population, food, generations,
 births/deaths, mean body composition, mean speed, and mean approach-to-food.
+
+### Looking at a finished run
+
+```
+npm run evolve -- --worlds 4 --ticks 1e6 --pop 300 --record runs
+npm run dev          # then open /?run=/runs/w0
+```
+
+A bundle is the stat series for the whole run plus N full world snapshots. The
+timeline spans the run; drop the playhead on it and that world loads and carries
+on simulating from there. Behind the graph is a shaded *change band* — the mean
+absolute z-scored first difference across the selected series — which is where
+to look for the ticks something was happening in a run too long to watch.
+
+It is worth being clear that this is not a fitness signal and not a recording.
+It is not a fitness signal because nothing in `src/sim` can see it; like
+`meanSpeed` and `meanApproach` it is a measurement *of* the population, and it
+exists to help a human navigate.
+
+It is not a recording because storing one would not fit. A million ticks is
+16,667 simulated seconds — 4.6 hours of motion at 60Hz. Measured, at 300
+creatures:
+
+| what is stored | every tick | every 4 | every 60 | every 1000 |
+| --- | --- | --- | --- | --- |
+| full world state | 1.41 TB | — | — | — |
+| cell positions, f32 | 45 GB | 11.3 GB | 751 MB | 45 MB |
+| cell positions, i16 + delta | 17 GB | 4.2 GB | 282 MB | 17 MB |
+
+CPU is not the obstacle — copying 45 KB of positions per tick is ~4 µs against a
+~970 µs tick. Storage is, and the last column is the trap: 45 MB is affordable
+but puts frames 16.7 simulated seconds apart, which is a slideshow.
+
+So frames are regenerated rather than stored. The RNG is counter-based, its
+counter is part of a save, and development consumes no randomness — so a world
+restored from a checkpoint replays the run bit for bit, and `tests/archive.test.ts`
+holds that to account by seeking to a recorded tick and demanding every one of
+the 18 measurements match. A snapshot is 1.42 MB at 300 creatures, 0.57 MB
+gzipped, and takes 2 ms to write.
+
+The cost of that choice is seek latency, and it is what should decide how large
+a run you record:
+
+| population | ticks/s | 200 MB buys | spacing over 1M ticks | worst-case seek |
+| --- | --- | --- | --- | --- |
+| 300 | 1032 | ~350 checkpoints | ~2,900 ticks | ~2.8 s |
+| 600 | 490 | ~170 | ~5,900 | ~12 s |
+| 1200 | 196 | ~90 | ~11,000 | ~57 s |
+| 2000 | 130 | ~55 | ~18,000 | ~140 s |
+
+Big worlds are for looking at; worlds you intend to *scrub* want pop <= 600.
 
 `meanSpeed` and `meanApproach` are **measurements of** the population. Nothing
 in the simulation reads them; there is no fitness function for them to be.

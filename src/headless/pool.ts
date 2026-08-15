@@ -16,13 +16,18 @@ import type { Snapshot } from '../sim/stats.ts';
 import { formatSnapshot } from '../sim/stats.ts';
 import { USAGE, parseArgs } from './args.ts';
 import { isEntry, workerExecArgv } from './entry.ts';
-import { runWorld } from './run.ts';
+import { closeArchive, openArchive, runWorld } from './run.ts';
+import { checkpointTicks } from './archive.ts';
+import { saveWorld } from '../sim/persist.ts';
 
 export interface Job {
   label: string;
   cfg: Config;
   ticks: number;
   every: number;
+  /** Bundle directory, or null to record nothing. */
+  record: string | null;
+  checkpoints: number;
 }
 
 export type Row = Snapshot & { world: string; ticksPerSec: number };
@@ -73,15 +78,23 @@ export function runPool(
 
 function workerMain(): void {
   const job = workerData as Job;
+  // Each worker writes its own bundle. Worlds share nothing and synchronise
+  // never -- shipping megabyte checkpoints back through postMessage just to
+  // write them from one thread would be the first thing to break that.
+  const archive = job.record ? openArchive(job.record, job.label, job) : null;
   runWorld({
     cfg: job.cfg,
     ticks: job.ticks,
     every: job.every,
     label: job.label,
+    checkpointAt: archive ? checkpointTicks(job.ticks, job.checkpoints) : undefined,
+    onCheckpoint: (tick, sim) => archive!.addCheckpoint(tick, saveWorld(sim.world)),
     onRow: (row) => {
+      archive?.addRow(row);
       parentPort?.postMessage({ type: 'row', row, label: job.label } satisfies WorkerMessage);
     },
   });
+  if (archive) closeArchive(archive, job.record!);
 }
 
 async function main(): Promise<void> {
@@ -96,7 +109,14 @@ async function main(): Promise<void> {
   for (let i = 0; i < o.worlds; i++) {
     const cfg: Config = structuredClone(o.cfg);
     cfg.world.seed = o.seed + i;
-    jobs.push({ label: `w${i}`, cfg, ticks: o.ticks, every: o.every });
+    jobs.push({
+      label: `w${i}`,
+      cfg,
+      ticks: o.ticks,
+      every: o.every,
+      record: o.record,
+      checkpoints: o.checkpoints,
+    });
   }
 
   console.error(

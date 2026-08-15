@@ -16,6 +16,10 @@ export interface CliOptions {
   seed: number;
   out: string | null;
   quiet: boolean;
+  /** Directory to write a browsable run bundle into, or null. */
+  record: string | null;
+  /** Full world snapshots per run, evenly spaced. */
+  checkpoints: number;
 }
 
 /** Energy a mid-size creature actually burns per second, measured. */
@@ -71,14 +75,19 @@ export function parseArgs(argv: string[]): CliOptions {
     mutation: { rate: num('mut', 1) },
   });
 
+  const record = flags.get('record') ?? null;
   return {
     cfg,
     ticks: num('ticks', 1_000_000),
-    every: num('every', 1000),
+    // Recording wants a finer series than reading rows off a terminal does: at
+    // 1000 ticks the graph's rate-of-change band is mostly sampling noise.
+    every: num('every', record ? 250 : 1000),
     worlds: num('worlds', 1),
     seed,
     out: flags.get('out') ?? null,
     quiet: flags.get('quiet') === 'true',
+    record,
+    checkpoints: num('checkpoints', 32),
   };
 }
 
@@ -96,7 +105,14 @@ germline headless
   --mut N        mutation rate multiplier                    (default 1)
   --world WxH    world size in px                            (default 3000x2000)
   --seed N       base seed; world k uses seed+k              (default 1)
-  --every N      ticks between stat rows                     (default 1000)
+  --every N      ticks between stat rows        (default 1000, 250 recording)
   --out FILE     append JSONL here as well as stdout
   --quiet        JSONL only, no human-readable lines
+
+  --record DIR       write a run bundle the browser can open, at DIR/<world>
+  --checkpoints N    full world snapshots per run, evenly spaced  (default 32)
+
+  A bundle holds the stat series for the whole run plus N full worlds. Open one
+  with /?run=<path>: the timeline graph spans the run, and dropping the playhead
+  on a checkpoint loads that world and carries on simulating from it.
 `;

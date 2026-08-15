@@ -152,6 +152,14 @@ export interface FoodArrays {
 export interface World {
   cfg: Config;
   tick: number;
+  /**
+   * The world's event stream: food rain, decomposition, mutation, immigration.
+   *
+   * It lives on `World` rather than on `Sim` because its counter is simulation
+   * state -- a world saved without it replays differently from its very next
+   * draw. Development deliberately consumes nothing from here; a genome always
+   * builds the same body.
+   */
   rng: Rng;
 
   maxCreatures: number;
@@ -286,7 +294,7 @@ export function createWorld(cfg: Config): World {
   return {
     cfg,
     tick: 0,
-    rng: new Rng(cfg.world.seed, 0x1234, 0),
+    rng: new Rng(cfg.world.seed, 0x5eed, 0),
     maxCreatures,
     cellCap,
     springCap,

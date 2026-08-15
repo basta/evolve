@@ -1,101 +1,322 @@
 /**
- * Browser entry point: fixed-timestep loop, input, and the three UI panels.
+ * Browser entry point: the frame loop, input, the camera, and the UI panels.
  *
- * The simulation is render-independent. A frame decides how many fixed sim
- * ticks to run (speed x 1, 4 or 16) and then draws whatever state resulted;
- * the sim never sees a delta-time and never knows a renderer exists.
+ * The simulation lives behind a `Source` -- normally a worker, so ticking never
+ * competes with drawing for the frame. What this file holds is a *shadow*
+ * world, a real `World` the worker's render packets are copied into, which is
+ * why `render`, `snapshot`, the inspector and picking all still just read a
+ * `World` and none of them know a worker exists.
  *
- * `?lab` swaps the ecosystem for the hand-built swimmer from milestone 1, which
- * is the quickest way to eyeball the drag model when tuning it.
+ * Three modes, chosen by query string:
+ *
+ *   (none)   a fresh ecosystem, sized by `?pop=`, `?world=WxH` and `?seed=`
+ *   ?lab     the hand-built swimmer from milestone 1, the quickest way to
+ *            eyeball the drag model when tuning it
+ *   ?run=DIR a recorded headless run: the timeline spans the whole run, and
+ *            dropping the playhead loads that world and carries on from it
  */
 
-import { defaultConfig } from './config.ts';
+import { defaultConfig, foodCapForWorld } from './config.ts';
+import type { Config } from './config.ts';
+import { autoFoodRate } from './headless/args.ts';
 import { CpuEngine } from './sim/physics.ts';
-import { Sim } from './sim/world.ts';
 import { buildLabSwimmer } from './sim/lab.ts';
+import { pickCreature } from './sim/query.ts';
 import { snapshot } from './sim/stats.ts';
 import { createWorld } from './sim/types.ts';
-import type { World } from './sim/types.ts';
-import { fitView, render, screenToWorld } from './render/renderer.ts';
+import { readSaveHeader } from './sim/persist.ts';
+import { render, screenToWorld } from './render/renderer.ts';
+import { cameraView, clampCamera, createCamera, panBy, zoomAt } from './render/camera.ts';
+import { checkpointFor, fetchCheckpoint, loadRun } from './app/bundle.ts';
+import type { LoadedRun } from './app/bundle.ts';
+import { LocalSource } from './app/source.ts';
+import type { Source } from './app/source.ts';
+import { WorkerSource } from './app/workerSource.ts';
 import { Hud } from './ui/hud.ts';
 import { Controls } from './ui/controls.ts';
 import { Inspector } from './ui/inspector.ts';
+import { Timeline } from './ui/timeline.ts';
 
-const LAB = new URLSearchParams(location.search).has('lab');
+const params = new URLSearchParams(location.search);
+const LAB = params.has('lab');
+const RUN = params.get('run');
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
 
-const cfg = defaultConfig();
+/**
+ * Read the world's size and population off the query string.
+ *
+ * Food is *derived*, not configured: `foodCapForWorld` holds standing density
+ * constant as the world grows and `autoFoodRate` holds supply at the measured
+ * 1.4x of metabolic demand as the population grows. Setting either by hand is
+ * how you accidentally select for sessile blobs (see README).
+ */
+function buildConfig(): Config {
+  const cfg = defaultConfig();
+  if (LAB) {
+    // A small quiet tank: one creature, no food, no evolution.
+    cfg.world.width = 900;
+    cfg.world.height = 600;
+    cfg.world.maxCreatures = 4;
+    cfg.world.minPopulation = 0;
+    cfg.food.ratePerSecond = 0;
+    return cfg;
+  }
+
+  const size = params.get('world');
+  if (size) {
+    const m = /^(\d+)(?:x(\d+))?$/.exec(size);
+    if (m) {
+      cfg.world.width = Number(m[1]);
+      cfg.world.height = Number(m[2] ?? m[1]);
+    }
+  }
+  const pop = Number(params.get('pop'));
+  if (Number.isFinite(pop) && pop >= 1) {
+    cfg.world.maxCreatures = Math.floor(pop);
+    cfg.world.minPopulation = Math.max(1, Math.floor(pop / 9));
+  }
+  const seed = Number(params.get('seed'));
+  if (params.has('seed') && Number.isFinite(seed)) cfg.world.seed = Math.floor(seed);
+
+  cfg.food.cap = foodCapForWorld(cfg);
+  cfg.food.ratePerSecond = autoFoodRate(cfg, cfg.world.maxCreatures);
+  return cfg;
+}
+
+// --- the world -------------------------------------------------------------
+
+let run: LoadedRun | null = null;
+let firstCheckpoint: ArrayBuffer | null = null;
+let source: Source;
+
 if (LAB) {
-  // A small quiet tank: one creature, no food, no evolution.
-  cfg.world.width = 900;
-  cfg.world.height = 600;
-  cfg.world.maxCreatures = 4;
-  cfg.world.minPopulation = 0;
-  cfg.food.ratePerSecond = 0;
-}
-
-const sim = LAB ? null : new Sim(cfg);
-let world: World;
-let labEngine: CpuEngine | null = null;
-
-if (sim) {
-  world = sim.world;
-  sim.bootstrap();
-} else {
-  world = createWorld(cfg);
-  labEngine = new CpuEngine();
+  // The lab tank has no `Sim` at all, so there is nothing for a worker to own.
+  const world = createWorld(buildConfig());
   buildLabSwimmer(world, 200, 300);
+  source = new LocalSource(null, world, new CpuEngine());
+} else if (RUN) {
+  // Open on the end of the run: it is the state most worth looking at, and the
+  // rightmost checkpoint holds it.
+  try {
+    run = await loadRun(RUN);
+    const last = run.manifest.checkpoints[run.manifest.checkpoints.length - 1];
+    if (!last) throw new Error(`run bundle ${RUN} has no checkpoints`);
+    firstCheckpoint = await fetchCheckpoint(run, last);
+    source = await startSim(readSaveHeader(firstCheckpoint).cfg, {
+      bootstrap: false,
+      save: firstCheckpoint,
+    });
+  } catch (err) {
+    // A bad `?run=` would otherwise be a blank page with a stack trace in the
+    // console, which is a bad way to find out you mistyped a path.
+    fail(`could not open run ${RUN}`, err);
+    throw err;
+  }
+} else {
+  source = await startSim(buildConfig(), { bootstrap: true });
 }
+
+function fail(what: string, err: unknown): void {
+  const detail = err instanceof Error ? err.message : String(err);
+  const box = document.createElement('div');
+  box.className = 'panel error';
+  box.textContent = `${what} — ${detail}`;
+  document.body.append(box);
+  console.error(what, err);
+}
+
+const world = source.world;
+
+/**
+ * A worker if we can have one, this thread if we cannot.
+ *
+ * The fallback matters because a failed worker would otherwise be a blank page,
+ * and a main-thread simulation is merely slower, not wrong.
+ */
+async function startSim(
+  cfg: Config,
+  opts: { bootstrap: boolean; save?: ArrayBuffer },
+): Promise<Source> {
+  try {
+    return await WorkerSource.start(cfg, opts);
+  } catch (err) {
+    console.warn('simulation worker unavailable, running on the main thread:', err);
+    const { Sim } = await import('./sim/world.ts');
+    const sim = new Sim(cfg);
+    if (opts.save) {
+      const { loadIntoWorld } = await import('./sim/persist.ts');
+      loadIntoWorld(opts.save, sim.world);
+    } else if (opts.bootstrap) {
+      sim.bootstrap();
+    }
+    return new LocalSource(sim, sim.world);
+  }
+}
+
+// --- panels ----------------------------------------------------------------
 
 const hud = new Hud(document.getElementById('top') as HTMLElement);
 const inspector = new Inspector(document.getElementById('inspector') as HTMLElement, () => {});
-const controls = new Controls(
+// Pause, speed and the sliders all become messages to the source; nothing on
+// this side of the seam decides how many ticks happen.
+new Controls(
   document.getElementById('controls') as HTMLElement,
-  { foodRate: cfg.food.ratePerSecond, mutationRate: cfg.mutation.rate },
+  { foodRate: world.cfg.food.ratePerSecond, mutationRate: world.cfg.mutation.rate },
   (s) => {
-    // Sliders write straight into the live config; the sim reads it each tick.
-    world.cfg.food.ratePerSecond = s.foodRate;
-    world.cfg.mutation.rate = s.mutationRate;
+    source.setPaused(s.paused);
+    source.setSpeed(s.speed);
+    source.setConfig(s.foodRate, s.mutationRate);
   },
 );
 
+const timelineEl = document.getElementById('timeline') as HTMLElement;
+let timeline: Timeline | null = null;
+if (run) {
+  timelineEl.classList.add('open');
+  timeline = new Timeline(timelineEl, run.manifest, (tick) => void seek(tick));
+}
+
+// --- seeking ---------------------------------------------------------------
+
+/**
+ * Land on a tick.
+ *
+ * Checkpoints are the only instant landing points; anything between them is
+ * reached by simulating forward from the one before. Because the simulation is
+ * deterministic and the event RNG's counter is part of a save, the ticks it
+ * replays are the ticks the headless run actually produced -- so a frame does
+ * not have to have been stored to be shown.
+ *
+ * The catching-up happens in the worker, which is why the graph stays draggable
+ * through a seek that takes several seconds.
+ */
+let checkpointIndex = run ? run.manifest.checkpoints.length - 1 : -1;
+let checkpointBuf: ArrayBuffer | null = firstCheckpoint;
+let seekToken = 0;
+
+async function seek(tick: number): Promise<void> {
+  if (!run) return;
+  const token = ++seekToken;
+  const want = checkpointFor(run.manifest, tick);
+
+  // Going backwards inside one checkpoint's span means reloading it: the
+  // simulation only runs forwards.
+  if (want !== checkpointIndex || world.tick > tick) {
+    if (want !== checkpointIndex || !checkpointBuf) {
+      const buf = await fetchCheckpoint(run, run.manifest.checkpoints[want]);
+      if (token !== seekToken) return; // a later drag already won
+      checkpointBuf = buf;
+      checkpointIndex = want;
+    }
+    source.load(checkpointBuf);
+    inspector.clear();
+  }
+  source.runTo(tick);
+}
+
+// --- camera and input ------------------------------------------------------
+
+let dpr = 1;
+const cam = createCamera(world, window.innerWidth, window.innerHeight);
+
 function resize(): void {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
+  clampCamera(cam, world, canvas.width, canvas.height);
 }
 resize();
 window.addEventListener('resize', resize);
 
-// --- input -----------------------------------------------------------------
-
-let dragging = false;
-const dpr = (): number => canvas.width / canvas.clientWidth;
+/**
+ * Left-drag pans and shift-drag feeds.
+ *
+ * A press is resolved on release: under the click threshold it was a selection,
+ * over it the drag already happened. One button does "look at this" and "go
+ * there" without a modal tool state.
+ */
+const CLICK_SLOP = 4;
+let mode: 'none' | 'pan' | 'feed' = 'none';
+let lastX = 0;
+let lastY = 0;
+let travelled = 0;
 
 canvas.addEventListener('pointerdown', (e) => {
-  const view = fitView(world, canvas.width, canvas.height);
-  const [x, y] = screenToWorld(view, e.offsetX * dpr(), e.offsetY * dpr());
-  const hit = sim ? sim.pick(x, y, 45) : -1;
-  if (hit >= 0) {
-    inspector.select(hit);
+  canvas.setPointerCapture(e.pointerId);
+  lastX = e.offsetX;
+  lastY = e.offsetY;
+  travelled = 0;
+  mode = e.shiftKey ? 'feed' : 'pan';
+  if (mode === 'feed') sprinkleAt(e.offsetX, e.offsetY, 3);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (mode === 'none') return;
+  const dx = e.offsetX - lastX;
+  const dy = e.offsetY - lastY;
+  lastX = e.offsetX;
+  lastY = e.offsetY;
+  travelled += Math.abs(dx) + Math.abs(dy);
+  if (mode === 'feed') {
+    sprinkleAt(e.offsetX, e.offsetY, 2);
   } else {
-    dragging = true;
-    sim?.sprinkle(x, y, 3, 26);
+    panBy(cam, dx * dpr, dy * dpr);
+    clampCamera(cam, world, canvas.width, canvas.height);
   }
 });
-canvas.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
-  const view = fitView(world, canvas.width, canvas.height);
-  const [x, y] = screenToWorld(view, e.offsetX * dpr(), e.offsetY * dpr());
-  sim?.sprinkle(x, y, 2, 26);
-});
-const endDrag = (): void => {
-  dragging = false;
+
+const endDrag = (e: PointerEvent): void => {
+  if (mode === 'pan' && travelled < CLICK_SLOP) {
+    const [x, y] = worldAt(e.offsetX, e.offsetY);
+    // Picking runs against the shadow world, so it costs nothing and needs no
+    // round trip: a 45px grab radius in screen space, whatever the zoom.
+    const hit = pickCreature(world, x, y, 45 / cam.scale);
+    if (hit >= 0) inspector.select(hit, world.cr.id[hit]);
+  }
+  mode = 'none';
+  if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
 };
 canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointerleave', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    // Exponential in the wheel delta so a trackpad and a notched mouse wheel
+    // both feel proportional rather than one of them being unusable.
+    zoomAt(cam, e.offsetX * dpr, e.offsetY * dpr, Math.exp(-e.deltaY * 0.0015), canvas.width, canvas.height);
+    clampCamera(cam, world, canvas.width, canvas.height);
+  },
+  { passive: false },
+);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === '+' || e.key === '=') zoomCentre(1.25);
+  else if (e.key === '-' || e.key === '_') zoomCentre(1 / 1.25);
+  else if (e.key === '0') {
+    const fresh = createCamera(world, canvas.width, canvas.height);
+    cam.x = fresh.x;
+    cam.y = fresh.y;
+    cam.scale = fresh.scale;
+  } else return;
+  clampCamera(cam, world, canvas.width, canvas.height);
+});
+
+function zoomCentre(factor: number): void {
+  zoomAt(cam, canvas.width / 2, canvas.height / 2, factor, canvas.width, canvas.height);
+}
+
+function worldAt(offsetX: number, offsetY: number): [number, number] {
+  return screenToWorld(cameraView(cam, canvas.width, canvas.height), offsetX * dpr, offsetY * dpr);
+}
+
+function sprinkleAt(offsetX: number, offsetY: number, n: number): void {
+  const [x, y] = worldAt(offsetX, offsetY);
+  source.sprinkle(x, y, n, 26);
+}
 
 // --- loop ------------------------------------------------------------------
 
@@ -105,15 +326,9 @@ let fpsClock = performance.now();
 let fps = 0;
 
 function frame(now: number): void {
-  if (!controls.state.paused) {
-    const steps = controls.state.speed;
-    for (let i = 0; i < steps; i++) {
-      if (sim) sim.tick();
-      else labEngine!.step(world);
-    }
-  }
+  source.frame();
 
-  const view = fitView(world, canvas.width, canvas.height);
+  const view = cameraView(cam, canvas.width, canvas.height);
   render(ctx, world, view, inspector.selected, canvas.width, canvas.height);
 
   frames++;
@@ -126,6 +341,10 @@ function frame(now: number): void {
     lastHud = now;
     hud.update(snapshot(world), fps);
     inspector.update(world);
+    timeline?.setPlayhead(world.tick);
+    if (timeline && source.seeking) {
+      timeline.setStatus(`seeking… ${world.tick.toLocaleString()}`);
+    }
   }
   requestAnimationFrame(frame);
 }
