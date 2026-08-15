@@ -20,9 +20,18 @@ import { fitView } from './renderer.ts';
 import type { View } from './renderer.ts';
 import type { World } from '../sim/types.ts';
 
-/** How far past "the whole world fits" you may zoom out, and how far in. */
+/**
+ * How far past "the whole world fits" you may zoom out, and how far in.
+ *
+ * The ceiling was 12, which put a whole body on screen but left the finest
+ * tier of a skin -- shell pitting, skin grain, the per-cell readouts, the
+ * caustics in a glass body -- crowded into a few pixels each. It is 24 because
+ * that is where a single cell is large enough to be looked at rather than
+ * merely seen, and because the cost of going there is nil: at that zoom the
+ * view holds one animal and everything else is culled before a path is opened.
+ */
 export const MIN_ZOOM_FACTOR = 1;
-export const MAX_SCALE = 12;
+export const MAX_SCALE = 24;
 
 export interface Camera {
   /** World point under the centre of the canvas. */

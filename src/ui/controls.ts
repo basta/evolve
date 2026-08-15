@@ -15,7 +15,14 @@
  * rather than in a config file because the balance between what a muscle costs
  * and what a mouth costs is what decides whether a world evolves swimmers or
  * sessile blobs, and that is worth being able to move while watching.
+ *
+ * The third row picks the skin, and is the one control here that changes
+ * nothing in the world -- it never reaches the source, and the simulation runs
+ * identically whichever is chosen. It sits with the others because it is a knob
+ * you turn while watching.
  */
+
+import { SKIN_BLURBS, SKIN_KEYS, SKIN_LABELS } from '../render/skins/index.ts';
 
 export interface ControlState {
   paused: boolean;
@@ -49,17 +56,21 @@ export interface ControlInitial {
 export class Controls {
   readonly state: ControlState;
   private readonly rate: HTMLElement;
+  private readonly skinRow: HTMLElement;
 
   constructor(
     root: HTMLElement,
     initial: ControlInitial,
     private readonly onChange: (s: ControlState) => void,
+    skin?: { initial: string; onPick: (key: string) => void },
   ) {
     this.state = { paused: false, speed: 1, ...initial };
     root.replaceChildren();
 
     const top = row(root);
     const bottom = row(root);
+    this.skinRow = row(root);
+    this.skinRow.classList.add('skins');
 
     const pause = button(top, 'pause', () => {
       this.state.paused = !this.state.paused;
@@ -129,11 +140,46 @@ export class Controls {
     cost('+mouth', 0.05, () => this.state.mouthCost, (v) => (this.state.mouthCost = v));
     cost('+sensor', 0.05, () => this.state.sensorCost, (v) => (this.state.sensorCost = v));
 
+    if (skin) this.buildSkins(skin.initial, skin.onPick);
+
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Space') {
         e.preventDefault();
         pause.click();
       }
+    });
+  }
+
+  /** The skin row, plus `[` and `]` to walk it -- flipping between two of them
+   *  on the same animal is the only way to compare them, and reaching for the
+   *  mouse loses the animal. */
+  private buildSkins(initial: string, onPick: (key: string) => void): void {
+    const label = document.createElement('span');
+    label.className = 'k';
+    label.textContent = 'skin';
+    label.title = 'how the world is drawn — the simulation is identical either way';
+    this.skinRow.append(label);
+
+    let current = SKIN_KEYS.includes(initial) ? initial : SKIN_KEYS[0];
+    const btns = SKIN_KEYS.map((key) => {
+      const b = button(this.skinRow, SKIN_LABELS.get(key) ?? key, () => choose(key));
+      b.title = SKIN_BLURBS.get(key) ?? '';
+      b.classList.toggle('on', key === current);
+      return b;
+    });
+
+    const choose = (key: string): void => {
+      current = key;
+      for (let i = 0; i < SKIN_KEYS.length; i++) btns[i].classList.toggle('on', SKIN_KEYS[i] === key);
+      onPick(key);
+    };
+    choose(current);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '[' && e.key !== ']') return;
+      const i = SKIN_KEYS.indexOf(current);
+      const n = SKIN_KEYS.length;
+      choose(SKIN_KEYS[(i + (e.key === ']' ? 1 : n - 1)) % n]);
     });
   }
 

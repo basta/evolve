@@ -105,9 +105,9 @@ to a worker (`postMessage`, `Atomics`, `SharedArrayBuffer`). The simulation runs
 
 The browser view is a camera over a world that no longer has to fit the screen.
 Drag to pan, scroll to zoom under the cursor, shift-drag to feed, click a
-creature to inspect it; `+`/`-`/`0` zoom in, out and to fit. `?pop=`,
-`?world=WxH` and `?seed=` size the world, with food density and rain rate
-derived rather than set by hand.
+creature to inspect it; `+`/`-`/`0` zoom in, out and to fit, `[`/`]` change how
+bodies are drawn. `?pop=`, `?world=WxH` and `?seed=` size the world, with food
+density and rain rate derived rather than set by hand.
 
 Off-screen work is skipped: creatures are culled by centroid and radius, and
 food is walked through the simulation's own bucket hash so particles outside the
@@ -118,10 +118,74 @@ collapse to one dot each batched into a handful of fills. Cells are batched by
 default view of a 600-creature world from 2,945 canvas path submissions to
 1,602 without changing a pixel.
 
+### Skins
+
+Seven ways of drawing the same world, on a live switch (`skin` row in the
+controls, `[` and `]`, or `?skin=`): **wire**, the original cells-and-springs
+diagram; **abyss**, bioluminescent, where the body is dark and the light is what
+it is doing; **glass**, a transparent gel with the organs suspended in it;
+**chitin**, bevelled armour plating; **flesh**, living skin with pigment cells;
+**plate**, a 19th-century engraving on paper, each specimen named; and **scan**,
+an instrument readout where dashes crawl along each muscle band and every cell
+is labelled with what it is and what chemistry it holds. The simulation is
+identical whichever is on — a skin never writes, and `?skin=` does not reach the
+worker.
+
+A skin is a *reading* of the simulation rather than a texture over it, which is
+the only reason it is worth zooming in on. Plate colour and orientation are
+`chemA`/`chemB` and `cell.dir`, the chemistry and heading development left in
+each cell. Pigment expands on `sin(freq·t + distSeed·phase)`, the same wave that
+drives the muscles, so skin flushes in step with the swimming stroke. A muscle
+band brightens in proportion to `rest/rest0`, how hard it is pulling this tick.
+Bioluminescence dims with `energy` against the genome's own reproduction
+threshold, so a starving animal fades. Pupils point at `targetX/targetY`, the
+food the creature is actually steering toward, so you can watch one notice
+something before it turns. A plate's genus is hashed from its *clade* and its
+species from its id, so siblings share a genus and an immigrant founds one.
+
+Every skin draws at every zoom, because a body that is a plated animal at one
+zoom and a wire diagram at the next is jarring; what changes across the three
+thresholds in `skins/shared.ts` is how much of itself it draws. The top one,
+`FINE`, is the close-up proper: shell pitting and specular catches, skin grain
+and dermal relief, vacuoles and caustics in a glass body, paper foxing and a
+third set of engraving rules, drifting motes and trailing filaments, and the
+per-cell readouts on `scan`. It is affordable because at that zoom the view
+holds one animal and everything else has been culled before a path is opened —
+and the camera's ceiling was raised from 12 to 24 device pixels per world unit
+so that you can actually get there. That is a
+performance boundary, not a taste one. At the zoomed-out view the whole
+population is on screen and culling saves nothing, so each body gets three or
+four silhouette strokes, one banded pass over the muscles and one path per organ
+kind — measured at 0.9 to 5.2 canvas submissions per body above what the wire
+renderer costs, against 30 to 60 when the tier was first written per-cell.
+Measured in the browser at 40 creatures with the whole world in frame: 61–81 fps
+across all six, against wire's 76. `tests/skins.test.ts` asserts the budget as
+submissions per body rather than as a wall-clock number, so it means the same
+thing on a machine it was never run on.
+
+The silhouette is one round-capped stroke over the spring graph, which *is* the
+union of discs and capsules and composites once, so it works with alpha where a
+pile of fills would darken at every crossing. Glass takes the middle back out
+again in the colour of the water: translucent layers add, so a stack of them is
+densest in the interior, and a body built that way comes out as a solid tinted
+blob with a pale edge — the exact opposite of glass.
+
 The simulation itself runs in a worker and is mirrored into a *shadow* `World`
 through a render packet, so drawing can never take time from ticking — and a
 slow tick (a die-off sends `injectImmigrant` through up to 60 developmental
 auditions) is one late packet rather than a dropped frame.
+
+The packet is the one place a skin can fail silently, and did. It carries only
+the pools the drawing side reads, and for the wire renderer that was six of
+them; a skin also wants the morphogens, the cell headings, the surface flags and
+both spring lengths. Without them nothing crashes — you get a body whose muscles
+are all at rest, whose plates are all aligned and whose skin has no pigment,
+which looks entirely plausible until you put it beside the real thing. So
+`packet.test.ts` now renders the live world and the shadow world through every
+skin and compares the canvas calls, colours included. Two arrays stayed out of
+the packet on purpose: `cell.nbr`/`cell.deg` (63 KB a frame, and the only thing
+skins wanted them for — which cells are on the outline — falls out of the
+surface springs) and `spring.distSeed` (the mean of its endpoints').
 
 **The timeline under a live world is the same widget a recorded run gets**, over
 the last few minutes instead of the whole run: drag the playhead back and the

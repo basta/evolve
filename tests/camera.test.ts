@@ -12,6 +12,7 @@ import { configWith } from '../src/config.ts';
 import { Sim } from '../src/sim/world.ts';
 import { screenToWorld } from '../src/render/renderer.ts';
 import {
+  MAX_SCALE,
   cameraView,
   clampCamera,
   createCamera,
@@ -101,7 +102,7 @@ describe('camera', () => {
 
     cam.scale = 1e6;
     clampCamera(cam, w, CW, CH);
-    expect(cam.scale).toBeLessThanOrEqual(12);
+    expect(cam.scale).toBe(MAX_SCALE);
   });
 
   describe('wrapOffsets', () => {

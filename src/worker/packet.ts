@@ -24,7 +24,26 @@ import { buildFoodHash } from '../sim/food.ts';
 import { refreshActive } from '../sim/types.ts';
 import type { World } from '../sim/types.ts';
 
-/** Pools the main thread reads, by name. Everything else stays in the worker. */
+/**
+ * Pools the main thread reads, by name. Everything else stays in the worker.
+ *
+ * The second group exists for the close-up skins, and it is worth being precise
+ * about why: a skin is a *reading* of the simulation, so pigment really is the
+ * morphogen field, plate orientation really is the direction development gave
+ * each cell, and a muscle really does brighten in proportion to how hard it is
+ * pulling this tick. None of that data was ever shipped, because the wire
+ * renderer never asked for it -- so the skins silently drew from a shadow world
+ * full of zeros: every muscle at rest, every plate aligned, every pigment cell
+ * empty. It looked plausible, which is exactly what made it worth a test
+ * (`packet.test.ts` now renders both worlds through every skin).
+ *
+ * What is deliberately *not* here is as important. `cell.nbr` and `cell.deg`
+ * would be 63 KB a frame on their own, and the only thing skins wanted them for
+ * -- which cells sit on the outline -- falls out of the surface springs a body
+ * already ships (`surfaceCells`). `spring.distSeed` is the mean of its
+ * endpoints' `cell.distSeed`, so it is another 32 KB of something derivable.
+ * Together those two omissions are worth more than everything added here.
+ */
 const RENDER_NAMES = new Set([
   'cell.x',
   'cell.y',
@@ -36,6 +55,16 @@ const RENDER_NAMES = new Set([
   'food.y',
   'food.alive',
   'scalars',
+  // For the skins. Chemistry and heading are written once, at development; the
+  // spring lengths change every tick and are what makes a body look alive.
+  'cell.chemA',
+  'cell.chemB',
+  'cell.chemC',
+  'cell.dir',
+  'cell.distSeed',
+  'spring.rest',
+  'spring.rest0',
+  'spring.surface',
   // Not read by the renderer: the gallery grows its exhibits from genomes, and
   // a hall-of-fame entry outlives the creature it came from, so the weights
   // have to be on this side *before* that creature dies. Shipping them every

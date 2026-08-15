@@ -27,6 +27,9 @@ import { cellBase, refreshActive, springBase } from '../sim/types.ts';
 import type { World } from '../sim/types.ts';
 import { viewBounds, wrapOffsets } from './camera.ts';
 import type { Bounds } from './camera.ts';
+import { currentSkin } from './skins/index.ts';
+import type { Skin } from './skins/index.ts';
+import { NEAR } from './skins/shared.ts';
 
 export const TYPE_COLORS = ['#9fb3c8', '#f2789f', '#ffb454', '#56d8e0'] as const;
 
@@ -36,6 +39,9 @@ const TAU = Math.PI * 2;
 export const DOT_SCALE = 0.25;
 /** Below this scale, cells are dropped and only the spring skeleton is drawn. */
 export const SKELETON_SCALE = 0.5;
+/** The scale a gallery card is treated as, so a card gets a skin's full detail
+ *  whatever its camera works out to. See `RenderOptions.closeup`. */
+export const CLOSEUP_SCALE = NEAR;
 /** Lineage hues are quantised this coarsely at dot LOD so the whole population
  *  costs a fixed handful of fills instead of one per creature. */
 const HUE_BUCKETS = 12;
@@ -71,6 +77,17 @@ export function screenToWorld(v: View, sx: number, sy: number): [number, number]
   return [(sx - v.offsetX) / v.scale, (sy - v.offsetY) / v.scale];
 }
 
+export interface RenderOptions {
+  /**
+   * Draw at the skin's full detail regardless of scale.
+   *
+   * For the gallery, whose cards are one-creature aquariums: a card is a
+   * close-up by construction, whatever number its camera happens to use, and it
+   * can never show more than one animal so the cost is bounded by definition.
+   */
+  closeup?: boolean;
+}
+
 export function render(
   ctx: CanvasRenderingContext2D,
   w: World,
@@ -78,8 +95,13 @@ export function render(
   selected: number,
   canvasW: number,
   canvasH: number,
+  opts?: RenderOptions,
 ): void {
-  ctx.fillStyle = '#05080f';
+  // A skin owns the whole picture, not just the bodies: the water it swims in,
+  // the food in it and the colour an overlay has to be to show up on top.
+  const skin = currentSkin();
+
+  ctx.fillStyle = skin?.surround ?? '#05080f';
   ctx.fillRect(0, 0, canvasW, canvasH);
 
   ctx.save();
@@ -92,18 +114,24 @@ export function render(
   const offsets = wrapOffsets(b, width, height);
 
   // The water itself, so the wrap boundary is legible.
-  ctx.fillStyle = '#0a1220';
+  ctx.fillStyle = skin?.water ?? '#0a1220';
   for (let o = 0; o < offsets.length; o++) {
     ctx.fillRect(offsets[o][0], offsets[o][1], width, height);
   }
 
-  drawFood(ctx, w, b, offsets, v.scale);
+  drawFood(ctx, w, b, offsets, v.scale, skin?.food ?? '#2f6b53');
 
   refreshActive(w);
-  if (v.scale < DOT_SCALE) drawCreatureDots(ctx, w, b, offsets, v.scale);
+  // A card is a close-up by construction, so it gets the top tier whatever its
+  // camera scale is; everywhere else the scale decides how much a skin draws.
+  const detail = opts?.closeup ? Math.max(v.scale, NEAR) : v.scale;
+  if (v.scale < DOT_SCALE) drawCreatureDots(ctx, w, b, offsets, v.scale, skin);
+  else if (skin) drawSkinned(ctx, w, skin, b, offsets, detail);
   else drawCreatures(ctx, w, b, offsets, v.scale);
 
-  if (selected >= 0 && w.cr.alive[selected]) drawSelection(ctx, w, selected, offsets, v.scale);
+  if (selected >= 0 && w.cr.alive[selected]) {
+    drawSelection(ctx, w, selected, offsets, v.scale, skin?.mark ?? '#e8f1ff');
+  }
 
   ctx.restore();
 }
@@ -132,6 +160,7 @@ function drawFood(
   b: Bounds,
   offsets: number[][],
   scale: number,
+  colour: string,
 ): void {
   const f = w.food;
   if (f.count === 0) return;
@@ -143,7 +172,7 @@ function drawFood(
   const height = w.cfg.world.height;
   const indexed = f.bucketStart[f.cols * f.rows] === f.count;
 
-  ctx.fillStyle = '#2f6b53';
+  ctx.fillStyle = colour;
   ctx.beginPath();
 
   for (let o = 0; o < offsets.length; o++) {
@@ -265,6 +294,41 @@ function drawCreatures(
 }
 
 /**
+ * Near LOD: hand every visible body to the chosen skin.
+ *
+ * Two passes, because a skin's backdrop -- a glow, a sheet of plate paper --
+ * belongs behind *all* the bodies rather than behind one of them; drawn in a
+ * single pass, each animal's halo would wash over the neighbour drawn before
+ * it.
+ *
+ * Every body is wrapped in save/restore. A skin is free to leave a clip, a
+ * composite mode or a dash pattern behind, and nothing downstream -- including
+ * the next creature -- should have to know which.
+ */
+function drawSkinned(
+  ctx: CanvasRenderingContext2D,
+  w: World,
+  skin: Skin,
+  b: Bounds,
+  offsets: number[][],
+  scale: number,
+): void {
+  collectVisible(w, b, offsets);
+  if (skin.backdrop) {
+    for (let i = 0; i < visN; i++) {
+      ctx.save();
+      skin.backdrop(ctx, w, visSlot[i], visOx[i], visOy[i], scale);
+      ctx.restore();
+    }
+  }
+  for (let i = 0; i < visN; i++) {
+    ctx.save();
+    skin.body(ctx, w, visSlot[i], visOx[i], visOy[i], scale);
+    ctx.restore();
+  }
+}
+
+/**
  * Far LOD: one dot per creature, batched by quantised lineage hue.
  *
  * Culling cannot help here -- zoomed out, everything is on screen -- so the
@@ -277,6 +341,7 @@ function drawCreatureDots(
   b: Bounds,
   offsets: number[][],
   scale: number,
+  skin: Skin | null,
 ): void {
   collectVisible(w, b, offsets);
   const cr = w.cr;
@@ -294,7 +359,10 @@ function drawCreatureDots(
       ctx.arc(cr.cx[s] + visOx[v], cr.cy[s] + visOy[v], r, 0, TAU);
     }
     if (any) {
-      ctx.fillStyle = `hsl(${(bucket + 0.5) * span}, 60%, 62%)`;
+      const hue = (bucket + 0.5) * span;
+      // A skin still gets to say what a body looks like out here, but only as a
+      // colour: the batching is what makes this tier affordable at all.
+      ctx.fillStyle = skin?.dot?.(hue) ?? `hsl(${hue}, 60%, 62%)`;
       ctx.fill();
     }
   }
@@ -431,6 +499,7 @@ function drawSelection(
   s: number,
   offsets: number[][],
   scale: number,
+  mark: string,
 ): void {
   const cr = w.cr;
   const c = w.cell;
@@ -445,7 +514,7 @@ function drawSelection(
   for (let o = 0; o < offsets.length; o++) {
     const ox = offsets[o][0];
     const oy = offsets[o][1];
-    ctx.strokeStyle = '#e8f1ff';
+    ctx.strokeStyle = mark;
     ctx.lineWidth = 1 / scale;
     ctx.setLineDash([3 / scale, 4 / scale]);
     ctx.beginPath();
@@ -455,11 +524,12 @@ function drawSelection(
 
     // Show what it is steering toward, if anything.
     if (cr.hasTarget[s]) {
-      ctx.strokeStyle = 'rgba(232, 241, 255, 0.25)';
+      ctx.globalAlpha = 0.25;
       ctx.beginPath();
       ctx.moveTo(cr.cx[s] + ox, cr.cy[s] + oy);
       ctx.lineTo(cr.targetX[s] + ox, cr.targetY[s] + oy);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   }
 }

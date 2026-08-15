@@ -30,6 +30,7 @@ import { snapshot } from './sim/stats.ts';
 import { createWorld } from './sim/types.ts';
 import { readSaveHeader } from './sim/persist.ts';
 import { render, screenToWorld } from './render/renderer.ts';
+import { setSkin } from './render/skins/index.ts';
 import { cameraView, clampCamera, createCamera, panBy, zoomAt } from './render/camera.ts';
 import { checkpointFor, fetchCheckpoint, loadRun } from './app/bundle.ts';
 import type { LoadedRun } from './app/bundle.ts';
@@ -198,6 +199,10 @@ const controls = new Controls(
     source.setSpeed(s.speed);
     source.setConfig(s);
   },
+  // Purely a drawing choice, so it goes straight to the renderer and never
+  // near the source. `?skin=` picks one on load, for looking at two of them
+  // side by side in two windows.
+  { initial: params.get('skin') ?? '', onPick: setSkin },
 );
 
 /**

@@ -37,6 +37,7 @@ src/config.ts   every tunable in one object; defaultConfig() / configWith(overri
 src/core/       rng (counter-based), sine LUT, toroidal math
 src/sim/        the simulation — no DOM, no wall clock, no Math.random
 src/render/     canvas 2D; reads the sim's arrays directly, never writes
+src/render/skins/  the six looks a body can be drawn in; see below
 src/ui/         HUD, controls, inspector — plain DOM
 src/headless/   single-world runner, worker pool, bench, trajectory recorder
 ```
@@ -66,6 +67,22 @@ perpendicular drag over *all* springs of a triangulated body degenerates into
 isotropic damping and propels nothing (measured: 227px travelled vs 0.2px). This
 is the single most fragile mechanism in the codebase — `tests/swim.test.ts` and
 the `?lab` scene exist to guard it.
+
+**Skins are readings of the simulation, not textures.** Every visible feature
+comes from state the sim already has: plate colour from `chemA`/`chemB`, plate
+angle from `cell.dir`, pigment expansion from the muscles' own
+`sin(freq*t + distSeed*phase)`, muscle brightness from `rest/rest0`, glow from
+`energy` against the genome's reproduction threshold, pupils from
+`targetX/targetY`. Two rules follow. A skin draws at *every* zoom — the tiers in
+`skins/shared.ts` (`FINE` / `NEAR` / `MID`) change how much, never whether; put
+per-pixel texture at `FINE`, where one animal fills the view — and away from the
+near tier it must batch per body: three or four silhouette strokes, one banded pass over
+the muscles, one path per organ kind. `tests/skins.test.ts` holds that at ≤6
+canvas submissions per body over the wire renderer, which is the check that
+caught the first per-cell mid tier at 30-60. And anything a skin reads has to be
+in `RENDER_NAMES` in `worker/packet.ts`, or it silently reads zeros in the live
+app while looking fine in the gallery; `packet.test.ts` renders both worlds
+through every skin to catch that.
 
 **Development is deterministic** — `growthStep` takes no RNG. A genome always
 builds the same body; that is what makes a body plan heritable. Randomness lives

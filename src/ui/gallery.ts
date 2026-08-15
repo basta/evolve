@@ -249,7 +249,9 @@ export class Gallery {
       card.canvas.width = w;
       card.canvas.height = h;
     }
-    render(card.ctx, tank.world, tank.view(w, h), -1, w, h);
+    // A card is a close-up by construction -- one animal, filling the frame --
+    // so it wears the skin whatever its camera scale works out to.
+    render(card.ctx, tank.world, tank.view(w, h), -1, w, h, { closeup: true });
   }
 }
 
