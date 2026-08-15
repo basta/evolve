@@ -12,11 +12,11 @@ import { MAX_CELLS, Stage } from '../config.ts';
 import type { Config } from '../config.ts';
 import { wrapCoord } from '../core/toroid.ts';
 import { allocCreature, freeCreature, metabolism } from './body.ts';
-import { finishGrowth, growToMaturity, growthStep, seedCreature } from './develop.ts';
+import { growTick, growToMaturity, seedCreature } from './develop.ts';
 import { CpuEngine } from './physics.ts';
 import type { Engine } from './engine.ts';
 import { buildFoodHash, findEdibleFood, rainFood, removeFood, spawnFood } from './food.ts';
-import { mutateInto, randomGenome } from './genome.ts';
+import { mutateInto, randomGenome, setGenome } from './genome.ts';
 import { loadIntoWorld, readSaveHeader } from './persist.ts';
 import { pickCreature } from './query.ts';
 import { senseAll, updateMotion } from './sense.ts';
@@ -77,25 +77,7 @@ export class Sim {
   /** Advance development for anything still growing. */
   private grow(): void {
     const w = this.world;
-    const cr = w.cr;
-    const every = w.cfg.dev.ticksPerGrowthStep;
-    for (let a = 0; a < w.activeCount; a++) {
-      const s = w.active[a];
-      if (cr.stage[s] === Stage.Mature) continue;
-
-      // Finished dividing: relax, then freeze the shape it relaxed into.
-      if (cr.settleLeft[s] >= 0) {
-        if (--cr.settleLeft[s] <= 0) {
-          cr.settleLeft[s] = 0;
-          finishGrowth(w, s);
-        }
-        continue;
-      }
-
-      if (++cr.growTimer[s] < every) continue;
-      cr.growTimer[s] = 0;
-      growthStep(w, s);
-    }
+    for (let a = 0; a < w.activeCount; a++) growTick(w, w.active[a]);
   }
 
   private eatAndBurn(): void {
@@ -163,6 +145,7 @@ export class Sim {
       if (child < 0) continue;
 
       mutateInto(w, s, child, this.world.rng);
+      cr.clade[child] = cr.clade[s];
       // 42% to the child, 40% retained: the missing 18% is the cost of
       // reproducing, and it is why unrestrained breeding is not free.
       cr.energy[child] = total * e.childShare;
@@ -250,12 +233,7 @@ export class Sim {
   }
 
   private getScratch(): Sim {
-    if (!this.scratch) {
-      const cfg: Config = structuredClone(this.world.cfg);
-      cfg.world = { ...cfg.world, width: 1200, height: 1200, maxCreatures: 1, minPopulation: 0 };
-      cfg.food = { ...cfg.food, cap: 1, ratePerSecond: 0 };
-      this.scratch = new Sim(cfg, this.engine);
-    }
+    if (!this.scratch) this.scratch = new Sim(tankConfig(this.world.cfg), this.engine);
     return this.scratch;
   }
 
@@ -289,14 +267,39 @@ export function restoreSim(buf: ArrayBuffer, engine: Engine = new CpuEngine()): 
   return sim;
 }
 
-function copyGenome(from: World, fromSlot: number, to: World, toSlot: number): void {
-  to.weights.set(
+/**
+ * A one-creature tank: the config for growing a body somewhere private.
+ *
+ * Derived from a *live* config rather than the defaults, because development is
+ * a deterministic function of the genome and of `physics.spacing`, `dev.*` and
+ * `genome.maxSteps`. A tank built from `defaultConfig()` would quietly grow a
+ * different animal than the world it was copied from -- which matters the
+ * moment a recorded run, whose config comes out of its save header, is opened.
+ *
+ * `size` is the tank's width and height. It has to be comfortably larger than
+ * anything that will be grown in it: a body that reaches the edge starts
+ * wrapping, and a wrapped body relaxes into a different shape. The default
+ * matches what the immigrant audition has always used.
+ */
+export function tankConfig(cfg: Config, size = 1200): Config {
+  const out: Config = structuredClone(cfg);
+  out.world = { ...out.world, width: size, height: size, maxCreatures: 1, minPopulation: 0 };
+  // No food ever exists here, so the spatial hash is pure overhead -- at the
+  // default bucket size its index is larger than the creature it shares a world
+  // with. One bucket is all an empty pool needs. `cap` stays at 1 rather than 0
+  // because a zero-length pool is a free-list edge case for no gain.
+  out.food = { ...out.food, cap: 1, ratePerSecond: 0, bucketSize: size };
+  return out;
+}
+
+/** Move a genome between worlds. The only way to write one that is not a
+ *  mutation or a fresh draw, and so the only way to clone an animal. */
+export function copyGenome(from: World, fromSlot: number, to: World, toSlot: number): void {
+  setGenome(
+    to,
+    toSlot,
     from.weights.subarray(weightBase(fromSlot), weightBase(fromSlot) + N_WEIGHTS),
-    weightBase(toSlot),
-  );
-  to.scalars.set(
     from.scalars.subarray(scalarBase(fromSlot), scalarBase(fromSlot) + N_SCALARS),
-    scalarBase(toSlot),
   );
 }
 

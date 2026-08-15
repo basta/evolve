@@ -16,7 +16,7 @@ export interface ControlState {
   decomposeProb: number;
 }
 
-const SPEEDS = [1, 4, 16];
+const SPEEDS = [1, 4, 16, 32, 64, 10000];
 
 export class Controls {
   readonly state: ControlState;

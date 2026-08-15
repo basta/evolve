@@ -35,17 +35,22 @@ export class Inspector {
   select(slot: number, id: number): void {
     this.slot = slot;
     this.id = id;
-    this.root.classList.toggle('open', slot >= 0);
   }
 
   clear(): void {
     this.slot = -1;
     this.id = -1;
-    this.root.classList.remove('open');
   }
 
   get selected(): number {
     return this.slot;
+  }
+
+  /** Whether there is anything to show. Whether it is *shown* is the dock's
+   *  decision, not this panel's -- otherwise clicking a creature would yank the
+   *  gallery out from under someone reading it. */
+  get hasSelection(): boolean {
+    return this.id >= 0;
   }
 
   update(w: World): void {
@@ -60,10 +65,7 @@ export class Inspector {
       // whatever moved into its slot.
       this.root.replaceChildren(el('h2', 'creature — died'));
       this.id = -1;
-      setTimeout(() => {
-        this.root.classList.remove('open');
-        this.onClose();
-      }, 1200);
+      setTimeout(() => this.onClose(), 1200);
       return;
     }
 

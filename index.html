@@ -54,14 +54,32 @@
       #controls input[type='range'] { width: 110px; accent-color: var(--accent); }
       #controls .val { color: var(--ink); min-width: 5ch; }
 
-      #inspector {
-        top: 10px;
+      /* The right dock: a tab strip that is always there, and one panel below
+         it that pops in holding whichever tab is chosen. */
+      #tabs { top: 10px; right: 10px; display: flex; gap: 6px; padding: 5px 6px; }
+      #tabs button {
+        font: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        color: var(--dim);
+        padding: 1px 8px;
+        border-radius: 2px;
+        cursor: pointer;
+      }
+      #tabs button.on { color: var(--accent); border-color: var(--accent); }
+      #dock {
+        top: 44px;
         right: 10px;
-        width: 250px;
+        width: 340px;
+        max-height: calc(100vh - 110px);
         display: none;
         line-height: 1.55;
       }
+      #dock.open { display: flex; flex-direction: column; min-height: 0; }
+      #inspector, #gallery { display: none; min-height: 0; }
       #inspector.open { display: block; }
+      #gallery.open { display: flex; flex-direction: column; min-height: 0; }
+
       #inspector h2 {
         margin: 0 0 6px;
         font-size: 12px;
@@ -89,6 +107,64 @@
         margin-right: 5px;
       }
       #inspector .close { color: var(--dim); cursor: pointer; }
+
+      #gallery .row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+      #gallery button {
+        font: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        color: inherit;
+        padding: 1px 6px;
+        border-radius: 2px;
+        cursor: pointer;
+        opacity: 0.45;
+      }
+      #gallery button.on { opacity: 1; color: var(--accent); border-color: var(--accent); }
+      #gallery .lenses { margin-bottom: 4px; }
+      #gallery .note {
+        color: var(--dim);
+        font-size: 10px;
+        line-height: 1.45;
+        margin: 6px 0;
+        border-left: 1px solid var(--line);
+        padding-left: 6px;
+      }
+      /* The cards scroll; the lens and mode rows above them do not. */
+      #gallery .scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; flex: 1; }
+      #gallery .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      #gallery .card {
+        position: relative;
+        border: 1px solid var(--line);
+        border-radius: 2px;
+        padding: 4px 5px 5px;
+        line-height: 1.35;
+      }
+      #gallery .card.dead { opacity: 0.55; }
+      #gallery .card canvas {
+        display: block;
+        width: 100%;
+        height: 92px;
+        border-radius: 2px;
+        background: #0a1220;
+      }
+      #gallery .card .row { justify-content: space-between; margin-top: 3px; }
+      #gallery .card .reading { color: var(--accent); }
+      #gallery .card .detail { color: var(--dim); font-size: 10px; }
+      #gallery .card .swatch {
+        position: absolute;
+        top: 8px;
+        right: 9px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+      }
+      #gallery .scroll::-webkit-scrollbar { width: 7px; }
+      #gallery .scroll::-webkit-scrollbar-thumb {
+        background: var(--line);
+        border-radius: 4px;
+      }
+      #gallery .scroll::-webkit-scrollbar-track { background: transparent; }
+
       #timeline {
         left: 10px;
         right: 10px;
@@ -128,7 +204,11 @@
     <canvas id="canvas"></canvas>
     <div id="top" class="panel"></div>
     <div id="controls" class="panel"></div>
-    <div id="inspector" class="panel"></div>
+    <div id="tabs" class="panel"></div>
+    <div id="dock" class="panel">
+      <div id="inspector"></div>
+      <div id="gallery"></div>
+    </div>
     <div id="timeline" class="panel"></div>
     <div class="hint">
       click a creature &middot; drag to pan &middot; scroll to zoom &middot; shift-drag to feed

@@ -35,6 +35,8 @@ import { WorkerSource } from './app/workerSource.ts';
 import { Hud } from './ui/hud.ts';
 import { Controls } from './ui/controls.ts';
 import { Inspector } from './ui/inspector.ts';
+import { Gallery } from './ui/gallery.ts';
+import { Tabs } from './ui/tabs.ts';
 import { Timeline } from './ui/timeline.ts';
 
 const params = new URLSearchParams(location.search);
@@ -158,7 +160,21 @@ async function startSim(
 // --- panels ----------------------------------------------------------------
 
 const hud = new Hud(document.getElementById('top') as HTMLElement);
-const inspector = new Inspector(document.getElementById('inspector') as HTMLElement, () => {});
+const inspectorEl = document.getElementById('inspector') as HTMLElement;
+const galleryEl = document.getElementById('gallery') as HTMLElement;
+
+const inspector = new Inspector(inspectorEl, () => {
+  // The selected creature died and the panel has said so; close the dock only
+  // if that is still what is on screen.
+  if (tabs.active === 'inspect') tabs.show('');
+});
+const gallery = new Gallery(galleryEl, world.cfg);
+const tabs = new Tabs(
+  document.getElementById('tabs') as HTMLElement,
+  document.getElementById('dock') as HTMLElement,
+  { inspect: inspectorEl, gallery: galleryEl },
+  (key) => gallery.setActive(key === 'gallery'),
+);
 // Pause, speed and the sliders all become messages to the source; nothing on
 // this side of the seam decides how many ticks happen.
 new Controls(
@@ -216,6 +232,10 @@ async function seek(tick: number): Promise<void> {
     }
     source.load(checkpointBuf);
     inspector.clear();
+    // A restore puts the saved `nextId` back, so seeking backwards makes the
+    // simulation reissue ids the roster is still holding from a future that no
+    // longer happened. Keying by id is only safe while ids are unique.
+    gallery.reset();
   }
   source.runTo(tick);
 }
@@ -277,7 +297,10 @@ const endDrag = (e: PointerEvent): void => {
     // Picking runs against the shadow world, so it costs nothing and needs no
     // round trip: a 45px grab radius in screen space, whatever the zoom.
     const hit = pickCreature(world, x, y, 45 / cam.scale);
-    if (hit >= 0) inspector.select(hit, world.cr.id[hit]);
+    if (hit >= 0) {
+      inspector.select(hit, world.cr.id[hit]);
+      tabs.show('inspect');
+    }
   }
   mode = 'none';
   if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
@@ -329,11 +352,19 @@ let frames = 0;
 let fpsClock = performance.now();
 let fps = 0;
 
+let lastFrame = performance.now();
+
 function frame(now: number): void {
   source.frame();
 
   const view = cameraView(cam, canvas.width, canvas.height);
-  render(ctx, world, view, inspector.selected, canvas.width, canvas.height);
+  render(ctx, world, view, tabs.active === 'inspect' ? inspector.selected : -1, canvas.width, canvas.height);
+
+  // The gallery's tanks run on wall-clock time, not on frames, so they swim at
+  // the same speed whatever this display's refresh rate is.
+  const elapsed = Math.min(now - lastFrame, 250);
+  lastFrame = now;
+  gallery.frame(elapsed);
 
   frames++;
   if (now - fpsClock >= 500) {
@@ -344,7 +375,9 @@ function frame(now: number): void {
   if (now - lastHud >= 160) {
     lastHud = now;
     hud.update(snapshot(world), fps);
-    inspector.update(world);
+    // Rebuilding a hidden panel's DOM six times a second is pure waste.
+    if (tabs.active === 'inspect') inspector.update(world);
+    gallery.sample(world);
     timeline?.setPlayhead(world.tick);
     if (timeline && source.seeking) {
       timeline.setStatus(`seeking… ${world.tick.toLocaleString()}`);

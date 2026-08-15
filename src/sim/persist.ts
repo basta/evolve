@@ -180,6 +180,7 @@ export function loadIntoWorld(buf: ArrayBuffer, w: World): void {
   const header = readSaveHeader(buf);
   const byName = new Map(saveFields(w).map((f) => [f.name, f]));
 
+  const filled = new Set<string>();
   for (const s of header.sections) {
     const field = byName.get(s.name);
     // An unknown section is a field this build has dropped; a missing one is a
@@ -192,6 +193,15 @@ export function loadIntoWorld(buf: ArrayBuffer, w: World): void {
     }
     const src = new CTOR[s.kind](buf, s.byteOffset, s.length);
     (dst as Uint8Array).set(src as Uint8Array);
+    filled.add(s.name);
+  }
+
+  // A pool this build has added is absent from an older file, and leaving it
+  // alone would be worse than leaving it empty: loading twice into the same
+  // world would show the *previous* load's values as if they belonged to this
+  // one. A restored world must depend only on the file it was restored from.
+  for (const field of byName.values()) {
+    if (!filled.has(field.name)) (field.get(w) as Uint8Array).fill(0);
   }
 
   w.tick = header.tick;

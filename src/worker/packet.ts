@@ -36,6 +36,12 @@ const RENDER_NAMES = new Set([
   'food.y',
   'food.alive',
   'scalars',
+  // Not read by the renderer: the gallery grows its exhibits from genomes, and
+  // a hall-of-fame entry outlives the creature it came from, so the weights
+  // have to be on this side *before* that creature dies. Shipping them every
+  // frame is a memcpy of data that only changes at births; the alternative is a
+  // request/response protocol this worker deliberately does not have.
+  'weights',
 ]);
 
 /** Scalar slots in the packet header, in order. */

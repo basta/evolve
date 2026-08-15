@@ -131,6 +131,16 @@ export interface CreatureArrays {
    *  and nothing in the simulation reads them except stats and the inspector. */
   approach: Float32Array;
   speed: Float32Array;
+  /**
+   * The id of the founder this creature descends from: its own id if it is an
+   * immigrant, otherwise its parent's clade, unchanged down the whole lineage.
+   *
+   * Also a *measurement*, and written only at birth. It exists so a human can
+   * ask what fraction of the ocean descends from one arrival -- the closest
+   * thing to "who is winning" that does not require anyone to define winning.
+   * Nothing in the simulation reads it.
+   */
+  clade: Int32Array;
 }
 
 export interface FoodArrays {
@@ -271,6 +281,7 @@ export function createWorld(cfg: Config): World {
     hasTarget: new Uint8Array(maxCreatures),
     approach: new Float32Array(maxCreatures),
     speed: new Float32Array(maxCreatures),
+    clade: new Int32Array(maxCreatures),
   };
 
   const food: FoodArrays = {

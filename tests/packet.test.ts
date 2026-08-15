@@ -15,7 +15,8 @@
 import { describe, expect, it } from 'vitest';
 import { configWith } from '../src/config.ts';
 import { Sim } from '../src/sim/world.ts';
-import { createWorld } from '../src/sim/types.ts';
+import { createWorld, scalarBase, weightBase } from '../src/sim/types.ts';
+import { N_SCALARS, N_WEIGHTS } from '../src/config.ts';
 import { pickCreature } from '../src/sim/query.ts';
 import { snapshot } from '../src/sim/stats.ts';
 import { allocPacket, applyPacket, planPacket, writePacket } from '../src/worker/packet.ts';
@@ -95,6 +96,35 @@ describe('render packets', () => {
     expect(shadow.population).toBe(sim.world.population);
     expect(shadow.tick).toBe(sim.world.tick);
     expect(shadow.food.count).toBe(sim.world.food.count);
+  });
+
+  /**
+   * Genomes are the one thing in the packet that nothing on the drawing side
+   * reads, so the tests above would all pass with the weights left at zero --
+   * and a zeroed genome does not throw, it grows a plausible-looking wrong
+   * animal. The gallery regrows its exhibits from these floats, so assert them
+   * directly.
+   */
+  it('carries the genome, which nothing it draws would reveal', () => {
+    const { sim, shadow } = mirrored(1500);
+    expect(sim.world.activeCount).toBeGreaterThan(0);
+    let nonZero = 0;
+    for (let i = 0; i < sim.world.activeCount; i++) {
+      const s = sim.world.active[i];
+      const from = weightBase(s);
+      for (let k = 0; k < N_WEIGHTS; k++) {
+        if (sim.world.weights[from + k] !== 0) nonZero++;
+      }
+      expect(shadow.weights.subarray(from, from + N_WEIGHTS)).toEqual(
+        sim.world.weights.subarray(from, from + N_WEIGHTS),
+      );
+      const sb = scalarBase(s);
+      expect(shadow.scalars.subarray(sb, sb + N_SCALARS)).toEqual(
+        sim.world.scalars.subarray(sb, sb + N_SCALARS),
+      );
+    }
+    // Guard against the assertion above passing because both sides are empty.
+    expect(nonZero).toBeGreaterThan(0);
   });
 
   it('picks the same creature, so selection needs no round trip', () => {

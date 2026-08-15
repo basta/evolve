@@ -67,6 +67,24 @@ export function forward(
   }
 }
 
+/**
+ * Write a genome into a slot verbatim.
+ *
+ * The third and last way a genome may be written -- alongside a fresh draw and
+ * a mutation -- and the one that copies rather than invents. Keeping all three
+ * in this file is what stops a fourth from appearing somewhere else and
+ * drifting.
+ */
+export function setGenome(
+  w: World,
+  slot: number,
+  weights: Float32Array,
+  scalars: Float32Array,
+): void {
+  w.weights.set(weights, weightBase(slot));
+  w.scalars.set(scalars, scalarBase(slot));
+}
+
 export function randomGenome(w: World, slot: number, rng: Rng): void {
   const cfg = w.cfg;
   const wt = w.weights;

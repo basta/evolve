@@ -257,6 +257,36 @@ export function finishGrowth(w: World, s: number): void {
 }
 
 /**
+ * Advance one creature's development by one tick. Returns true once it matured.
+ *
+ * `settleLeft` carries three states and this is the only place that reads all
+ * of them: -1 while cells are still dividing, a positive countdown of limp
+ * relaxation ticks once they have stopped, and 0 once the shape has been frozen.
+ * Anything that wants to watch a body grow -- the tick loop, or a gallery card
+ * in the UI -- goes through here rather than reimplementing that, because a
+ * second copy of a tri-state invariant is how it acquires a fourth state.
+ */
+export function growTick(w: World, s: number): boolean {
+  const cr = w.cr;
+  if (cr.stage[s] === Stage.Mature) return true;
+
+  // Finished dividing: relax, then freeze the shape it relaxed into.
+  if (cr.settleLeft[s] >= 0) {
+    if (--cr.settleLeft[s] <= 0) {
+      cr.settleLeft[s] = 0;
+      finishGrowth(w, s);
+      return true;
+    }
+    return false;
+  }
+
+  if (++cr.growTimer[s] < w.cfg.dev.ticksPerGrowthStep) return false;
+  cr.growTimer[s] = 0;
+  growthStep(w, s);
+  return false;
+}
+
+/**
  * Run development to completion with no animation delay.
  *
  * Used by tests, by the immigrant filter, and by headless runs. It is the same

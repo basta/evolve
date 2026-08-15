@@ -43,6 +43,9 @@ export function allocCreature(w: World, id: number, gen: number, parent: number)
   cr.hasTarget[s] = 0;
   cr.approach[s] = 0;
   cr.speed[s] = 0;
+  // Founder default: every creature starts its own clade. `reproduce` overwrites
+  // this with the parent's, so only immigrants keep it.
+  cr.clade[s] = id;
   w.activeDirty = true;
   if (gen > w.maxGen) w.maxGen = gen;
   return s;
