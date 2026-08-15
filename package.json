@@ -13,13 +13,19 @@
     "typecheck": "tsc --noEmit",
     "evolve": "tsx src/headless/pool.ts",
     "bench": "tsx src/headless/bench.ts",
+    "gpubench": "tsx src/headless/gpubench.ts",
+    "gpucompare": "tsx src/headless/gpucompare.ts",
     "record": "tsx src/headless/record.ts"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",
+    "@webgpu/types": "^0.1.71",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
     "vitest": "^2.1.0"
+  },
+  "optionalDependencies": {
+    "@kmamal/gpu": "^0.2.1"
   }
 }

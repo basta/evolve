@@ -14,6 +14,9 @@ npm run build                     # typecheck + vite build
 npm run bench                     # ticks/s at 90 / 300 / 600 creatures
 npm run record                    # regenerate tests/fixtures/trajectory.json (see Oracle below)
 npm run evolve -- --worlds 8 --ticks 2e6 --pop 300   # headless; see src/headless/args.ts USAGE
+npm run evolve -- --gpu --pop 5000 --ticks 1e7 --every 25000   # the same, on the device
+npm run gpubench                  # ticks/s, CPU against GPU; --stages for per-dispatch timings
+npm run gpucompare                # is the GPU engine the same biology? (see below)
 ```
 
 ## What this is
@@ -38,6 +41,7 @@ src/core/       rng (counter-based), sine LUT, toroidal math
 src/sim/        the simulation — no DOM, no wall clock, no Math.random
 src/render/     canvas 2D; reads the sim's arrays directly, never writes
 src/ui/         HUD, controls, inspector — plain DOM
+src/gpu/        the WGSL port: the whole tick on the device (see below)
 src/headless/   single-world runner, worker pool, bench, trajectory recorder
 ```
 
@@ -66,6 +70,21 @@ perpendicular drag over *all* springs of a triangulated body degenerates into
 isotropic damping and propels nothing (measured: 227px travelled vs 0.2px). This
 is the single most fragile mechanism in the codebase — `tests/swim.test.ts` and
 the `?lab` scene exist to guard it.
+
+**There is a second engine, and it is not a drop-in.** `src/gpu/` runs the whole
+tick in WGSL and keeps the world on the device; `?gpu` in the browser and
+`--gpu` headless. It is 3× faster at 300 creatures and 29× at 5,000, because
+its rate is nearly flat in population where the CPU's is linear. What it gives
+up is **determinism**: bucket insertion, the food claim and free-list pops all
+resolve in hardware scheduling order, so it cannot replay itself, cannot pass
+`tests/oracle.test.ts`, and reports `canSeek: false` so the page hides the
+playhead rather than reconstructing a past that never happened. It is validated
+statistically instead — `npm run gpucompare` scores each statistic in units of
+the across-CPU-seed spread, and **four seeds is the floor** (at two, the
+denominator is noise and a fine engine reads as 7 sigmas out). Changes to sim
+behaviour must land in both engines or in neither; each kernel's doc comment
+names the CPU behaviour it mirrors and where it deliberately does not. Backticks inside those WGSL doc comments
+terminate the enclosing TS template literal — use `///` prose without them.
 
 **Development is deterministic** — `growthStep` takes no RNG. A genome always
 builds the same body; that is what makes a body plan heritable. Randomness lives

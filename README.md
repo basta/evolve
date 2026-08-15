@@ -107,7 +107,9 @@ The browser view is a camera over a world that no longer has to fit the screen.
 Drag to pan, scroll to zoom under the cursor, shift-drag to feed, click a
 creature to inspect it; `+`/`-`/`0` zoom in, out and to fit. `?pop=`,
 `?world=WxH` and `?seed=` size the world, with food density and rain rate
-derived rather than set by hand.
+derived rather than set by hand. `?gpu` runs the world on the graphics card
+instead of in a worker, which is what makes a five-thousand-creature world
+watchable — see **On the GPU**, including what it costs you.
 
 Off-screen work is skipped: creatures are culled by centroid and radius, and
 food is walked through the simulation's own bucket hash so particles outside the
@@ -162,6 +164,10 @@ interface with a single CPU implementation — a seam, not a stub.
 
 `npm run record` writes a golden trajectory that such a port would have to
 reproduce. It also guards against physics drift from "harmless" refactors today.
+Half of that port now exists — see **On the GPU** below — and every one of those
+three choices earned its keep there: the Jacobi solver and the gather ported
+without atomics, and the counter-based RNG is what let reproduction and food rain
+run from a thousand threads at once.
 
 ---
 
@@ -189,6 +195,110 @@ Two things dominated profiling and were fixed rather than tolerated: the
 nearest-food scan walked whole squares instead of ring perimeters, and eating
 ran one spatial query *per mouth* (so the cost landed hardest on starving
 animals). Together those were ~58% of runtime.
+
+---
+
+## On the GPU
+
+The whole tick — physics, development, senses, eating, reproduction, death —
+runs in WGSL compute shaders (`src/gpu/`), and the world stays on the device
+between ticks. Nothing crosses the bus except the frames someone actually looks
+at.
+
+| creatures | cells  | CPU t/s | GPU t/s | speedup |
+| --------- | ------ | ------- | ------- | ------- |
+| 90        | 1,650  | 7,226   | 9,146   | 1.3×    |
+| 300       | 6,168  | 1,407   | 4,163   | 3.0×    |
+| 600       | 11,345 | 701     | 4,127   | 5.9×    |
+| 2,000     | 32,310 | 230     | 3,248   | 14.1×   |
+| 5,000     | 88,363 | 83      | 2,399   | 28.9×   |
+
+The shape matters more than any row. A core's rate falls off roughly linearly
+with population; the device's barely moves, because 300 creatures do not fill an
+RTX 4070 SUPER and 5,000 nearly do. So the interesting number is not 28.9× —
+it is that **the fifty-five-times-bigger world costs three times the wall
+clock**. A population that was a weekend of CPU time is an afternoon.
+
+At 600 creatures the dispatches themselves total 186 µs/tick (a 5,363 t/s
+ceiling) and 4,127 is realised, so ~77% of the device-side budget survives
+submission. `npm run gpubench -- --stages` prints the per-dispatch breakdown
+where the hardware has timestamp queries.
+
+    npm run dev              # then open /?gpu
+    npm run evolve -- --gpu --pop 5000 --ticks 1e7 --every 25000
+    npm run gpubench         # ticks/s, CPU against GPU
+    npm run gpucompare       # the fidelity check described below
+
+### What it gives up
+
+**It is not deterministic, and it does not replay itself.** The same seed run
+twice on the device gives the same world at 100 ticks and a different one by
+1000. Three things in the ecology resolve in whatever order the hardware
+scheduled its threads: bucket insertion (`atomicAdd`), the food claim between
+two mouths reaching one particle (`atomicExchange`), and which recycled slot a
+newborn lands in (`atomicCompareExchangeWeak` on the free list). All three are
+fixable — sort each bucket, resolve claims with an order-independent `atomicMin`,
+assign slots by rank from a prefix sum — and all three cost dispatches. None of
+it is done, because the engine that has to replay is the CPU one, and it does.
+
+That has a visible consequence: **`/?gpu` has no playhead**. `Rewind` does not
+store the past, it recomputes it from a checkpoint, and an engine that cannot
+replay a span would hand back a plausible past rather than the one you watched.
+The source reports `canSeek: false` and the page hides the scrub rather than
+faking it. The statistics graph still covers the whole run — those samples were
+observed, not reconstructed. To reproduce a device run, checkpoint it.
+
+`tests/oracle.test.ts` is therefore not a bar this engine can clear, and making
+it clear that bar would mean giving up most of what makes it fast.
+
+### So how is it checked?
+
+Statistically, and the honest form of the question is: *is the GPU further from
+the CPU than the CPU is from itself?* The yardstick is the spread across CPU
+seeds — two CPU runs at different seeds already disagree about mean speed by a
+lot, because the ecology is bistable. `npm run gpucompare` scores each statistic
+in units of that spread. Six seeds × 1M ticks × 300 creatures:
+
+| statistic   | CPU     | GPU     | seed sd | seed-sigmas |
+| ----------- | ------- | ------- | ------- | ----------- |
+| pop         | 300.000 | 300.000 | 0.000   | 0.00        |
+| meanCells   | 21.104  | 20.546  | 0.852   | 0.65        |
+| meanMuscles | 0.661   | 0.204   | 0.764   | 0.60        |
+| meanMouths  | 18.629  | 17.892  | 1.906   | 0.39        |
+| meanSensors | 1.315   | 1.061   | 1.096   | 0.23        |
+| meanEnergy  | 282.617 | 264.856 | 30.363  | 0.58        |
+| meanSpeed   | 2.595   | 2.108   | 1.023   | 0.48        |
+| meanAmp     | 0.302   | 0.273   | 0.045   | 0.63        |
+
+Every statistic under 0.7 seed-sigmas: the two engines are closer to each other
+than two correct CPU worlds are.
+
+**Use enough seeds.** Run at two seeds this same tool reported the GPU's sensor
+count at 7.2 sigmas — a number that looks like a smoking gun and was entirely an
+artefact of estimating a standard deviation from two samples. Six CPU seeds
+spread that statistic from 0.16 to 4.18, and the same GPU figure was 0.7 sigmas
+out. Four seeds is the floor.
+
+### Where it deliberately differs
+
+Three ports of CPU mechanisms are not translations:
+
+- **Addressed RNG.** The CPU draws from one advancing counter, which is a serial
+  dependency. On the device, reproduction, food rain and mutation each draw from
+  `(seed, stream, slot × k + n)` — an address rather than a cursor. Same
+  distribution, no ordering.
+- **A founder bank.** `bootstrap` auditions immigrants by growing them and
+  rejecting the ones that fail, which is a serial rejection sample. The device
+  pre-grows a bank of viable founders on the CPU and draws from it.
+- **Growth on a global phase.** A dispatch costs what its slowest thread costs.
+  With the CPU's per-creature growth timers, roughly one creature is mid-growth
+  on any given tick, so *every* tick paid the full price of a growth step.
+  Landing them all on multiples of `ticksPerGrowthStep` took 600 creatures from
+  164 µs/tick to 26 µs — the largest single win in the port. The bodies are the
+  same bodies; only when one finishes moves, by up to seven ticks.
+
+Each changes which world you get, none changes what kind of world it is — which
+is exactly what the table above measures.
 
 ---
 
@@ -314,10 +424,18 @@ npm run evolve -- [options]
   --every N      ticks between stat rows                     (default 1000)
   --out FILE     append JSONL as well as printing
   --quiet        JSONL only
+  --gpu          run the worlds on the device instead of one per core
 ```
 
 One row per world per `--every` ticks, with population, food, generations,
 births/deaths, mean body composition, mean speed, and mean approach-to-food.
+
+`--gpu` is one device against N cores, so it is for a *few big* worlds rather
+than the pool's many small ones: at `--pop 300` four cores overtake it, at
+`--pop 5000` it takes twenty-nine. The runner says which side of that line a
+command is on before it starts. Raise `--every` when using it — under node every
+readback costs ~100 ms of Dawn's polling timer regardless of size, so sampling
+every 1000 ticks spends a third of the run waiting on a clock.
 
 ### Looking at a finished run
 

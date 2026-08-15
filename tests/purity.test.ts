@@ -49,7 +49,7 @@ const BANNED: [RegExp, string][] = [
  * needs code *generated* for it will not load -- and the pool's worker threads
  * hit exactly that path.
  */
-const NODE_DIRS = ['src/sim', 'src/core', 'src/headless'];
+const NODE_DIRS = ['src/sim', 'src/core', 'src/headless', 'src/gpu'];
 
 /** Constructor parameter properties: `constructor(private readonly x: T)`. */
 const PARAM_PROPERTY = /constructor\s*\([^)]*\b(private|public|protected|readonly)\s/s;

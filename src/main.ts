@@ -7,17 +7,22 @@
  * why `render`, `snapshot`, the inspector and picking all still just read a
  * `World` and none of them know a worker exists.
  *
- * Three modes, chosen by query string:
+ * Four modes, chosen by query string:
  *
  *   (none)   a fresh ecosystem, sized by `?pop=`, `?world=WxH` and `?seed=`
  *   ?lab     the hand-built swimmer from milestone 1, the quickest way to
  *            eyeball the drag model when tuning it
  *   ?run=DIR a recorded headless run: the timeline spans the whole run, and
  *            dropping the playhead loads that world and carries on from it
+ *   ?gpu     the same fresh ecosystem, simulated on the graphics card
  *
- * A live world keeps a rewind buffer either way (`app/history.ts`), so the last
- * few minutes can be played back after the fact -- the thing you noticed too
- * late is usually the thing worth watching.
+ * A live world keeps a rewind buffer (`app/history.ts`), so the last few
+ * minutes can be played back after the fact -- the thing you noticed too late
+ * is usually the thing worth watching. `?gpu` is the exception and says so on
+ * screen: the device engine cannot replay a span, so it offers no playhead.
+ * What it offers instead is population. A core runs ~700 ticks/s at 600
+ * creatures and the card ~4100, and at 5000 creatures it is 83 against 2400 --
+ * the card's rate is nearly flat in population where a core's is linear in it.
  */
 
 import { defaultConfig, foodCapForWorld } from './config.ts';
@@ -47,6 +52,7 @@ import { LiveModel, RunModel } from './ui/series.ts';
 const params = new URLSearchParams(location.search);
 const LAB = params.has('lab');
 const RUN = params.get('run');
+const GPU = params.has('gpu');
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
@@ -146,6 +152,20 @@ async function startSim(
   cfg: Config,
   opts: { bootstrap: boolean; save?: ArrayBuffer },
 ): Promise<Source> {
+  if (GPU) {
+    // Imported here rather than at the top so the shader stack -- 84 KB of WGSL
+    // source, a third of the bundle -- is fetched by the pages that asked for it
+    // and nobody else.
+    const { GpuSource } = await import('./app/gpuSource.ts');
+    // Not a fallback chain like the worker's: `?gpu` was asked for explicitly,
+    // so a machine without WebGPU should be told why it did not get it rather
+    // than quietly handed a CPU world that cannot hold the population the URL
+    // asked for.
+    const gpu = await GpuSource.start(cfg, opts);
+    if (gpu) return gpu;
+    const { GpuSim } = await import('./gpu/sim.ts');
+    fail('?gpu asked for, but no device is available', new Error(GpuSim.unavailable()));
+  }
   try {
     return await WorkerSource.start(cfg, opts);
   } catch (err) {
@@ -220,16 +240,22 @@ if (run) {
 } else if (!LAB) {
   timelineEl.classList.add('open');
   liveModel = new LiveModel();
+  // A source that cannot replay a span gets the graph without the playhead.
+  // The samples on it were taken from the world as it went past, so the graph
+  // is as true as anyone else's; what is missing is only the ability to go and
+  // stand on one of them. See `Source.canSeek`.
   timeline = new Timeline(
     timelineEl,
     liveModel,
-    (tick) => {
-      // A drag fires on every pointer event; only the last one per frame can
-      // possibly be seen, and each of the others would cost the worker a
-      // checkpoint load it is about to throw away.
-      pendingSeek = tick;
-    },
-    { tickRate: world.cfg.tickRate, onLive: () => source.goLive() },
+    source.canSeek
+      ? (tick) => {
+          // A drag fires on every pointer event; only the last one per frame
+          // can possibly be seen, and each of the others would cost the worker
+          // a checkpoint load it is about to throw away.
+          pendingSeek = tick;
+        }
+      : null,
+    source.canSeek ? { tickRate: world.cfg.tickRate, onLive: () => source.goLive() } : null,
   );
 }
 
@@ -239,7 +265,7 @@ if (run) {
 const REWIND_SECONDS = 30;
 
 function rewind(): void {
-  if (!liveModel) return;
+  if (!liveModel || !source.canSeek) return;
   pendingSeek = Math.max(0, source.liveTick - Math.round(REWIND_SECONDS * world.cfg.tickRate));
 }
 

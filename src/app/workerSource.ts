@@ -22,6 +22,7 @@ const POOL = 3;
 
 export class WorkerSource implements Source {
   readonly world: World;
+  readonly canSeek = true;
   private readonly plan: PacketPlan;
   private readonly free: ArrayBuffer[] = [];
   private rate = 0;

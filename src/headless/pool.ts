@@ -127,16 +127,39 @@ async function main(): Promise<void> {
 
   const started = performance.now();
   let rows = 0;
-  await runPool(jobs, (row) => {
+  const emit = (row: Row): void => {
     rows++;
     if (!o.quiet) console.log(`${row.world} ${formatSnapshot(row)} ${row.ticksPerSec.toFixed(0)}t/s`);
     if (o.out) appendFileSync(o.out, `${JSON.stringify(row)}\n`);
-  });
+  };
+
+  // `--gpu` is a request, not a fallback chain: a machine without a device is
+  // told so and given the CPU pool, because a sweep that silently ran somewhere
+  // else than asked would make the timings in the header meaningless.
+  let onGpu = false;
+  if (o.gpu) {
+    // Imported here rather than at the top because every worker thread
+    // re-executes this module, and a CPU sweep has no business loading the
+    // shader stack sixteen times over.
+    const { gpuWorthItBelow, runJobsOnGpu } = await import('./gpurun.ts');
+    const { GpuSim } = await import('../gpu/sim.ts');
+    const worthIt = gpuWorthItBelow(o.cfg.world.maxCreatures);
+    if (o.worlds >= worthIt) {
+      console.error(
+        `# note: ${o.worlds} worlds of ${o.cfg.world.maxCreatures} on one device is ` +
+          `slower than ${o.worlds} cores -- the pool overtakes it past ~${worthIt} worlds ` +
+          `at this population. Fewer, bigger worlds is what --gpu is for.`,
+      );
+    }
+    onGpu = await runJobsOnGpu(jobs, emit);
+    if (!onGpu) console.error(`# no GPU available (${GpuSim.unavailable()}); running on cores`);
+  }
+  if (!onGpu) await runPool(jobs, emit);
   const secs = (performance.now() - started) / 1000;
   const totalTicks = o.worlds * o.ticks;
   console.error(
     `# ${rows} rows, ${totalTicks.toLocaleString()} ticks in ${secs.toFixed(1)}s ` +
-      `= ${(totalTicks / secs).toFixed(0)} ticks/s aggregate`,
+      `= ${(totalTicks / secs).toFixed(0)} ticks/s aggregate on ${onGpu ? 'the GPU' : 'cores'}`,
   );
 }
 

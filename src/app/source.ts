@@ -2,10 +2,12 @@
  * Where the world comes from.
  *
  * The page draws a `World` and does not care whether the ticks that produced it
- * happened on this thread or another one. Three implementations satisfy that:
- * the worker-backed ecosystem, the lab tank (a hand-built creature and a bare
- * engine, no `Sim` at all), and a main-thread fallback for when a worker cannot
- * be constructed.
+ * happened on this thread, on another one, or on a graphics card. Four
+ * implementations satisfy that: the worker-backed ecosystem, the lab tank (a
+ * hand-built creature and a bare engine, no `Sim` at all), a main-thread
+ * fallback for when a worker cannot be constructed, and `GpuSource` in
+ * gpuSource.ts, which owns no `Sim` at all and mirrors a device world once a
+ * frame.
  */
 
 import { CpuEngine } from '../sim/physics.ts';
@@ -44,6 +46,15 @@ export interface Source {
   readonly seeking: boolean;
   /** Ticks per second the simulation is actually achieving. */
   readonly ticksPerSec: number;
+  /**
+   * Whether the past can be stood in.
+   *
+   * False for the GPU source, whose engine cannot replay a span (see
+   * `GpuSource`). The page hides the playhead rather than offering a scrub that
+   * would land on a past that never happened; the statistics graph is
+   * unaffected, since those samples were observed rather than recomputed.
+   */
+  readonly canSeek: boolean;
 }
 
 /**
@@ -56,6 +67,7 @@ export interface Source {
  */
 export class LocalSource implements Source {
   readonly world: World;
+  readonly canSeek = true;
   /** Stays empty for the lab tank, which has no `Sim` to record. */
   private readonly rewind = new Rewind();
   private paused = false;

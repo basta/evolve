@@ -20,6 +20,8 @@ export interface CliOptions {
   record: string | null;
   /** Full world snapshots per run, evenly spaced. */
   checkpoints: number;
+  /** Run the worlds on the GPU instead of on a worker per core. */
+  gpu: boolean;
 }
 
 /** Energy a mid-size creature actually burns per second, measured. */
@@ -110,6 +112,7 @@ export function parseArgs(argv: string[]): CliOptions {
     quiet: flags.get('quiet') === 'true',
     record,
     checkpoints: num('checkpoints', 32),
+    gpu: flags.get('gpu') === 'true',
   };
 }
 
@@ -149,6 +152,18 @@ germline headless
   --every N      ticks between stat rows        (default 1000, 250 recording)
   --out FILE     append JSONL here as well as stdout
   --quiet        JSONL only, no human-readable lines
+
+  --gpu          run the worlds on the GPU instead of one per core
+
+  One device against N cores. The device's tick rate barely moves with
+  population where a core's falls off linearly, so --gpu is for a few big
+  worlds: at --pop 300 the CPU pool overtakes it by the third world, at
+  --pop 5000 not until the twenty-ninth. The runner says which side of that
+  line the command is on before it starts.
+
+  Under node each readback also costs ~100ms of Dawn's polling timer, so
+  --every below a few thousand spends real time waiting rather than
+  simulating. The default 1000 is a CPU default; on the GPU raise it.
 
   --record DIR       write a run bundle the browser can open, at DIR/<world>
   --checkpoints N    full world snapshots per run, evenly spaced  (default 32)

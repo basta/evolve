@@ -60,7 +60,9 @@ export class Timeline {
   constructor(
     root: HTMLElement,
     private readonly model: TimelineModel,
-    private readonly onSeek: (tick: number) => void,
+    /** Null for a source that cannot stand in its past: the graph is drawn,
+     *  but there is no playhead and the canvas does not take a drag. */
+    private readonly onSeek: ((tick: number) => void) | null,
     private readonly live: LiveOptions | null = null,
   ) {
     this.series = SERIES.filter((s) => model.series[s.key] !== undefined).map((s) => ({ ...s }));
@@ -101,6 +103,7 @@ export class Timeline {
     root.append(this.canvas);
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      if (!this.onSeek) return;
       this.dragging = true;
       this.canvas.setPointerCapture(e.pointerId);
       this.seekTo(e.offsetX);
@@ -166,7 +169,7 @@ export class Timeline {
   }
 
   private seekTo(offsetX: number): void {
-    this.onSeek(this.tickAt(offsetX));
+    this.onSeek?.(this.tickAt(offsetX));
   }
 
   private hover(offsetX: number): void {
@@ -259,6 +262,7 @@ export class Timeline {
       ctx.fillRect(this.xOf(c) - dpr, h - 5 * dpr, 2 * dpr, 5 * dpr);
     }
 
+    if (!this.onSeek) return;
     const px = this.xOf(this.playhead);
     ctx.strokeStyle = '#e8f1ff';
     ctx.lineWidth = dpr;
