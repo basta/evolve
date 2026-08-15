@@ -9,6 +9,7 @@
  */
 
 import type { Config } from '../config.ts';
+import type { LiveConfig } from '../app/source.ts';
 
 export type ToWorker =
   | { t: 'init'; cfg: Config; bootstrap: boolean; save: ArrayBuffer | null }
@@ -16,7 +17,7 @@ export type ToWorker =
   | { t: 'frame'; buf: ArrayBuffer }
   | { t: 'paused'; paused: boolean }
   | { t: 'speed'; speed: number }
-  | { t: 'config'; foodRate: number; mutationRate: number }
+  | { t: 'config'; live: LiveConfig }
   | { t: 'sprinkle'; x: number; y: number; n: number; spread: number }
   | { t: 'load'; save: ArrayBuffer }
   /** Simulate forward to this tick as fast as possible. */

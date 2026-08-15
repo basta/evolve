@@ -73,6 +73,9 @@ export function parseArgs(argv: string[]): CliOptions {
       cap: num('foodcap', foodCapForWorld(base, width, height)),
     },
     mutation: { rate: num('mut', 1) },
+    // Off by default. It is what produces the sessile mouth-covered blob; the
+    // flag is here so the comparison stays one command away.
+    energy: { decomposeProb: num('decompose', 0) },
   });
 
   const record = flags.get('record') ?? null;
@@ -103,6 +106,7 @@ germline headless
   --food N       food particles per second   (default: scaled to --pop)
   --foodcap N    maximum food in the water    (default: 6 per creature)
   --mut N        mutation rate multiplier                    (default 1)
+  --decompose N  chance each cell of a corpse becomes food     (default 0)
   --world WxH    world size in px                            (default 3000x2000)
   --seed N       base seed; world k uses seed+k              (default 1)
   --every N      ticks between stat rows        (default 1000, 250 recording)

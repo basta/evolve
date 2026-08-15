@@ -50,6 +50,10 @@ export function fixtureConfig(): Config {
   return configWith({
     world: { width: 1200, height: 800, maxCreatures: 24, minPopulation: 8, seed: 4242 },
     food: { cap: 400, ratePerSecond: 12, energy: 300, areaPerParticle: 1333 },
+    // Pinned at the old default on purpose: the golden trajectory stays valid
+    // across the change of `decomposeProb`, and the decomposition path in
+    // `die()` stays under test now that it is off by default.
+    energy: { decomposeProb: 0.45 },
   });
 }
 

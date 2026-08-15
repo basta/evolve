@@ -120,7 +120,49 @@ export interface Config {
     parentShare: number;
     /** Distance from the parent centroid at which a child is placed. [spec] */
     birthDistance: number;
-    /** Probability each cell of a dead creature becomes food. [spec] */
+    /**
+     * Probability each cell of a dead creature becomes a food particle.
+     *
+     * [spec] said 0.45. The default here is 0, and decomposition is opt-in,
+     * because at 0.45 it is a large net *source* of energy rather than a
+     * recycling of it.
+     *
+     * A creature only dies at zero energy, so its corpse is worth nothing --
+     * yet 0.45 x ~19 cells x 300e pays out ~2,660 energy, about nine meals,
+     * from nothing. Nothing is charged for growing a body either, so this is
+     * one half of a ledger with no other half. It was survivable when [spec]
+     * paired 0.45 with `food.energy` 36; raising that to 300 multiplied the
+     * payout by 8.3x and nobody re-derived this.
+     *
+     * Measured over 1M ticks x 4 seeds at pop 200, 2500x1600. The outcome is
+     * bimodal, so the seed spread matters more than the mean:
+     *
+     *   on  (0.45)   13.2 cells, 10.6 mouths, 7.5 px/s, clump 0.82, 1/4 sessile
+     *   off (0)       9.9 cells,  7.5 mouths, 10.4 px/s, clump 0.92, 0/4 sessile
+     *
+     * Read that as a shift in the distribution, not a switch: median speed goes
+     * 6.9 -> 11.0 and the fully sessile outcome did not occur in four seeds
+     * without decomposition, but four seeds against four is suggestive, not
+     * significant. Turning it off does not abolish the mouth-heavy body either
+     * -- one seed still reached 17.5 mouths, just drifting at 3 px/s rather
+     * than stopped.
+     *
+     * The arithmetic above is not a statistic, though, and it is the actual
+     * reason for the default: a corpse is worth nine meals and was paid for by
+     * nothing.
+     *
+     * Three things that look like fixes and are not. Shrinking it to 0.053 (a
+     * corpse worth one meal) barely moves the corpse share of food, 30% -> 21%,
+     * because the pool refills to `food.cap` regardless and the constant mostly
+     * changes how much decomposition gets *refused*. Scattering corpse food to
+     * random positions does nothing. And cutting `food.cap` to a quarter is
+     * decisively *worse* -- 4/4 seeds sessile at 0.6 px/s with the tightest
+     * clumping measured (0.36), because a smaller pool makes each corpse pulse
+     * a larger share of it and the corpse share of all food rises to 66%.
+     *
+     * Note none of this improves steering: approach/speed is ~3.5% either way,
+     * so creatures without decomposition are faster, not better aimed.
+     */
     decomposeProb: number;
     /**
      * A creature stops eating above this multiple of its reproduction
@@ -265,7 +307,7 @@ export function defaultConfig(): Config {
       childShare: 0.42,
       parentShare: 0.4,
       birthDistance: 55,
-      decomposeProb: 0.45,
+      decomposeProb: 0, // see the note above; 0.45 was [spec] and produces the blob
       satiationMultiple: 2,
       digestTicks: 90,
       immigrantEnergy: 55,

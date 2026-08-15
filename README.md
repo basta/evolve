@@ -175,6 +175,47 @@ animals). Together those were ~58% of runtime.
 
 Each of these was measured, not assumed.
 
+**Decomposition is off by default.** The brief has each cell of a dead creature
+become food with probability 0.45. That was survivable when it was paired with
+`food.energy` 36 — a corpse returned about one meal. Raising food energy to 300
+(below) multiplied the payout by 8.3x without anyone re-deriving this, and a
+corpse now returns ~2,660 energy, about nine meals, **from a creature that only
+died because it hit zero**. Growing a body costs nothing either, so this is one
+half of a ledger with no other half. That conservation hole, not the ecology
+statistics, is the reason for the default.
+
+The ecological effect is real but smaller than it first looked. Over 1M ticks x
+4 seeds at pop 200 in a 2500x1600 world, the outcome is bimodal, so the spread
+matters more than the mean:
+
+| decomposition | cells | mouths | speed (median) | clumping | fully sessile |
+| --- | --- | --- | --- | --- | --- |
+| on (0.45) | 13.2 | 10.6 | 6.9 px/s | 0.82 | 1 of 4 seeds |
+| off (0) | 9.9 | 7.5 | 11.0 px/s | 0.92 | 0 of 4 seeds |
+
+That is a shift in the distribution, not a switch, and four seeds against four
+is suggestive rather than significant. Turning it off does not abolish the
+mouth-heavy body either — one seed still reached 17.5 mouths, drifting at
+3 px/s rather than stopped.
+
+Three things that look like fixes and are not:
+
+- **Shrinking it** to 0.053, so a corpse is worth one meal, moves the corpse
+  share of food only from 30% to 21%. The pool refills to `food.cap` regardless,
+  so the constant mostly changes how much decomposition gets *refused*.
+- **Scattering** corpse food to random positions changes nothing, so it is not
+  locality.
+- **Cutting `food.cap`** to a quarter is decisively worse: 4 of 4 seeds sessile
+  at 0.6 px/s with the tightest clumping measured (0.36), because a smaller pool
+  makes each corpse pulse a larger share of it — the corpse share of all food
+  rises to 66%.
+
+Honest caveat: none of this improves *steering*. `approach/speed` is ~3.5%
+either way, so creatures without decomposition are faster, not better aimed.
+
+The mechanic is still there, on `--decompose` and on a slider in the browser, so
+the comparison is one command or one drag away.
+
 **Steering is curvature, not amplitude.** The brief steers by biasing muscle
 amplitude left vs right (`steerMod = 1 + clamp(turn·side)`). Measured on the lab
 swimmer, that turns a body at ~4°/s with no consistent sign while changing its

@@ -13,7 +13,8 @@ import type { World } from '../sim/types.ts';
 import { allocPacket, applyPacket, planPacket } from '../worker/packet.ts';
 import type { PacketPlan } from '../worker/packet.ts';
 import type { FromWorker, ToWorker } from '../worker/protocol.ts';
-import type { Source } from './source.ts';
+import { applyLive } from './source.ts';
+import type { LiveConfig, Source } from './source.ts';
 
 /** Two in flight and one being drawn is enough to never wait on the worker. */
 const POOL = 3;
@@ -92,12 +93,11 @@ export class WorkerSource implements Source {
     this.send({ t: 'speed', speed });
   }
 
-  setConfig(foodRate: number, mutationRate: number): void {
+  setConfig(live: LiveConfig): void {
     // Applied here too, so anything on this side reading `cfg` sees the value
     // the slider shows rather than the value from a frame ago.
-    this.world.cfg.food.ratePerSecond = foodRate;
-    this.world.cfg.mutation.rate = mutationRate;
-    this.send({ t: 'config', foodRate, mutationRate });
+    applyLive(this.world.cfg, live);
+    this.send({ t: 'config', live });
   }
 
   sprinkle(x: number, y: number, n: number, spread: number): void {

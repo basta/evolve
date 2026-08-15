@@ -17,6 +17,7 @@
 import type { Config } from '../config.ts';
 import { Sim } from '../sim/world.ts';
 import { loadIntoWorld, readSaveHeader } from '../sim/persist.ts';
+import { applyLive } from '../app/source.ts';
 import { planPacket, writePacket } from './packet.ts';
 import type { PacketPlan } from './packet.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
@@ -111,10 +112,7 @@ scope.onmessage = (e: MessageEvent<ToWorker>): void => {
         backlog = 0;
         return;
       case 'config':
-        if (sim) {
-          sim.world.cfg.food.ratePerSecond = msg.foodRate;
-          sim.world.cfg.mutation.rate = msg.mutationRate;
-        }
+        if (sim) applyLive(sim.world.cfg, msg.live);
         return;
       case 'sprinkle':
         sim?.sprinkle(msg.x, msg.y, msg.n, msg.spread);

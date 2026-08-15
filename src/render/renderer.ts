@@ -111,10 +111,20 @@ export function render(
 /**
  * Food, through the simulation's bucket hash.
  *
- * The hash is rebuilt inside `Sim.tick`, so it is absent in the lab scene and
- * stale for anything sprinkled while paused. Its final prefix-sum entry is the
- * number of particles it actually indexes, so disagreeing with `food.count` is
- * a reliable "do not trust me" signal -- fall back to the linear scan then.
+ * Two things about that hash matter here, and both are easy to get wrong.
+ *
+ * It is rebuilt at the *top* of `Sim.tick`, and `rainFood` and decomposition
+ * spawn after it, so by the time anything draws, a particle or two exist that
+ * the hash has never heard of. Its final prefix-sum entry is how many entries
+ * it holds, so disagreeing with `food.count` means "particles are missing from
+ * me" -- fall back to the linear scan then, which also covers the lab scene
+ * (no `Sim`, so the hash was never built at all) and food sprinkled while
+ * paused. The worker path never takes that branch: `applyPacket` rebuilds the
+ * hash on the shadow world every frame, so it is always exact there.
+ *
+ * And entries are not necessarily alive. Eating removes a particle without
+ * touching the hash, so a bucket can still list something that was swallowed
+ * earlier this tick. Every walk has to check.
  */
 function drawFood(
   ctx: CanvasRenderingContext2D,
@@ -169,6 +179,7 @@ function drawFood(
         const stop = f.bucketStart[bi + 1];
         for (let p = f.bucketStart[bi]; p < stop; p++) {
           const i = f.items[p];
+          if (!f.alive[i]) continue; // eaten since the hash was built
           ctx.moveTo(f.x[i] + ox + r, f.y[i] + oy);
           ctx.arc(f.x[i] + ox, f.y[i] + oy, r, 0, TAU);
         }

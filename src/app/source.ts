@@ -13,13 +13,20 @@ import { Sim } from '../sim/world.ts';
 import { loadIntoWorld } from '../sim/persist.ts';
 import type { World } from '../sim/types.ts';
 
+/** The handful of tunables the UI can move while a world is running. */
+export interface LiveConfig {
+  foodRate: number;
+  mutationRate: number;
+  decomposeProb: number;
+}
+
 export interface Source {
   readonly world: World;
   /** Advance and pull the latest state. Called once per animation frame. */
   frame(): void;
   setPaused(paused: boolean): void;
   setSpeed(speed: number): void;
-  setConfig(foodRate: number, mutationRate: number): void;
+  setConfig(live: LiveConfig): void;
   sprinkle(x: number, y: number, n: number, spread: number): void;
   /** Replace the world with a saved one. */
   load(save: ArrayBuffer): void;
@@ -93,9 +100,8 @@ export class LocalSource implements Source {
     this.speed = speed;
   }
 
-  setConfig(foodRate: number, mutationRate: number): void {
-    this.world.cfg.food.ratePerSecond = foodRate;
-    this.world.cfg.mutation.rate = mutationRate;
+  setConfig(live: LiveConfig): void {
+    applyLive(this.world.cfg, live);
   }
 
   sprinkle(x: number, y: number, n: number, spread: number): void {
@@ -110,4 +116,11 @@ export class LocalSource implements Source {
   runTo(tick: number): void {
     this.target = Math.max(tick, this.world.tick);
   }
+}
+
+/** One place that knows which config fields a slider is allowed to touch. */
+export function applyLive(cfg: { food: { ratePerSecond: number }; mutation: { rate: number }; energy: { decomposeProb: number } }, live: LiveConfig): void {
+  cfg.food.ratePerSecond = live.foodRate;
+  cfg.mutation.rate = live.mutationRate;
+  cfg.energy.decomposeProb = live.decomposeProb;
 }

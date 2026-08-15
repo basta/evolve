@@ -65,7 +65,12 @@ describe('world', () => {
   });
 
   it('turns corpses into food', () => {
-    const cfg = smallWorld(11, { food: { cap: 400, ratePerSecond: 0, energy: 36 } });
+    // Decomposition is off by default, so this test turns it on: it is here to
+    // prove the mechanic works, not that it is enabled.
+    const cfg = smallWorld(11, {
+      food: { cap: 400, ratePerSecond: 0, energy: 36 },
+      energy: { decomposeProb: 0.45 },
+    });
     const sim = new Sim(cfg);
     sim.bootstrap();
     sim.run(400); // let bodies develop

@@ -12,6 +12,8 @@ export interface ControlState {
   speed: number;
   foodRate: number;
   mutationRate: number;
+  /** Per cell of a dead creature. 0 by default -- see config.ts for why. */
+  decomposeProb: number;
 }
 
 const SPEEDS = [1, 4, 16];
@@ -21,7 +23,7 @@ export class Controls {
 
   constructor(
     root: HTMLElement,
-    initial: { foodRate: number; mutationRate: number },
+    initial: { foodRate: number; mutationRate: number; decomposeProb: number },
     private readonly onChange: (s: ControlState) => void,
   ) {
     this.state = {
@@ -29,6 +31,7 @@ export class Controls {
       speed: 1,
       foodRate: initial.foodRate,
       mutationRate: initial.mutationRate,
+      decomposeProb: initial.decomposeProb,
     };
     root.replaceChildren();
 
@@ -50,14 +53,19 @@ export class Controls {
     );
     speedBtns[0].classList.add('on');
 
-    slider(root, 'food/s', 0, 80, 0.5, this.state.foodRate, (v, out) => {
+    slider(root, 'food/s', 0, 80, 0.5, this.state.foodRate, (v) => v.toFixed(1), (v) => {
       this.state.foodRate = v;
-      out.textContent = v.toFixed(1);
       this.emit();
     });
-    slider(root, 'mutation', 0.2, 3, 0.05, this.state.mutationRate, (v, out) => {
+    slider(root, 'mutation', 0.2, 3, 0.05, this.state.mutationRate, (v) => `${v.toFixed(2)}x`, (v) => {
       this.state.mutationRate = v;
-      out.textContent = `${v.toFixed(2)}x`;
+      this.emit();
+    });
+    // Corpses. Off by default because it is what produces the sessile
+    // mouth-covered blob; on a live slider because watching it do that is the
+    // most direct way to see the food economy decide the body plan.
+    slider(root, 'decompose', 0, 1, 0.05, this.state.decomposeProb, (v) => v.toFixed(2), (v) => {
+      this.state.decomposeProb = v;
       this.emit();
     });
 
@@ -89,7 +97,8 @@ function slider(
   max: number,
   step: number,
   value: number,
-  onInput: (v: number, out: HTMLElement) => void,
+  format: (v: number) => string,
+  onInput: (v: number) => void,
 ): void {
   const wrap = document.createElement('label');
   wrap.append(label);
@@ -101,8 +110,12 @@ function slider(
   input.value = String(value);
   const out = document.createElement('span');
   out.className = 'val';
-  out.textContent = value.toFixed(label === 'mutation' ? 2 : 1);
-  input.addEventListener('input', () => onInput(Number(input.value), out));
+  out.textContent = format(value);
+  input.addEventListener('input', () => {
+    const v = Number(input.value);
+    out.textContent = format(v);
+    onInput(v);
+  });
   wrap.append(input, out);
   root.append(wrap);
 }

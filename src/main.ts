@@ -163,11 +163,15 @@ const inspector = new Inspector(document.getElementById('inspector') as HTMLElem
 // this side of the seam decides how many ticks happen.
 new Controls(
   document.getElementById('controls') as HTMLElement,
-  { foodRate: world.cfg.food.ratePerSecond, mutationRate: world.cfg.mutation.rate },
+  {
+    foodRate: world.cfg.food.ratePerSecond,
+    mutationRate: world.cfg.mutation.rate,
+    decomposeProb: world.cfg.energy.decomposeProb,
+  },
   (s) => {
     source.setPaused(s.paused);
     source.setSpeed(s.speed);
-    source.setConfig(s.foodRate, s.mutationRate);
+    source.setConfig(s);
   },
 );
 

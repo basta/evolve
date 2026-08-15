@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { configWith } from '../src/config.ts';
+import { Stage, configWith } from '../src/config.ts';
 import { Sim } from '../src/sim/world.ts';
 import { DOT_SCALE, fitView, render, screenToWorld } from '../src/render/renderer.ts';
 import type { View } from '../src/render/renderer.ts';
@@ -158,11 +158,22 @@ describe('renderer', () => {
 
   it('batches every mature cell into one path per type, not per creature', () => {
     const sim = liveWorld(3000);
+    const w = sim.world;
     const ctx = stubContext();
-    render(ctx, sim.world, fitView(sim.world, 1200, 800), -1, 1200, 800);
-    // Four cell types plus one path for the food, whatever the population is.
-    expect(sim.world.population).toBeGreaterThan(5);
-    expect(count(ctx.calls, 'fill')).toBeLessThanOrEqual(5);
+    render(ctx, w, fitView(w, 1200, 800), -1, 1200, 800);
+
+    // Mature bodies cost four fills between them, whatever the population --
+    // one per cell type -- plus one for the food. Developing bodies are drawn
+    // individually, because they need their own alpha and dash, so they are
+    // the only term that scales with how many creatures there are.
+    let developing = 0;
+    for (let a = 0; a < w.activeCount; a++) {
+      if (w.cr.stage[w.active[a]] !== Stage.Mature) developing++;
+    }
+    expect(w.population).toBeGreaterThan(5);
+    expect(count(ctx.calls, 'fill')).toBeLessThanOrEqual(5 + 4 * developing);
+    // And that really is a saving: unbatched would be up to four per creature.
+    expect(count(ctx.calls, 'fill')).toBeLessThan(4 * w.population);
   });
 
   it('draws the wrapped copy of the world a view straddling the seam reveals', () => {

@@ -19,6 +19,7 @@ import { createWorld } from '../src/sim/types.ts';
 import { pickCreature } from '../src/sim/query.ts';
 import { snapshot } from '../src/sim/stats.ts';
 import { allocPacket, applyPacket, planPacket, writePacket } from '../src/worker/packet.ts';
+import { buildFoodHash } from '../src/sim/food.ts';
 import { fitView, render } from '../src/render/renderer.ts';
 
 function stubContext() {
@@ -59,6 +60,12 @@ function mirrored(ticks: number) {
   const sim = new Sim(cfg);
   sim.bootstrap();
   sim.run(ticks);
+  // `Sim.tick` builds the food hash at its *top*, so by the end of a tick the
+  // live world's hash is missing whatever rained since. `applyPacket` rebuilds
+  // the shadow's hash from scratch, so rebuild this one too -- otherwise the
+  // comparison below is between a stale index and a fresh one, which says
+  // nothing about whether the packet carried the right data.
+  buildFoodHash(sim.world);
 
   const shadow = createWorld(cfg);
   const plan = planPacket(sim.world);
@@ -103,8 +110,15 @@ describe('render packets', () => {
   it('rebuilds the food hash, so culled drawing sees every particle', () => {
     const { sim, shadow } = mirrored(1500);
     const buckets = shadow.food.cols * shadow.food.rows;
+    // Every live particle is indexed, and every indexed entry is live -- which
+    // is what lets the renderer walk buckets instead of the whole pool.
     expect(shadow.food.bucketStart[buckets]).toBe(shadow.food.count);
-    expect(shadow.food.bucketStart[buckets]).toBe(sim.world.food.bucketStart[buckets]);
+    let alive = 0;
+    for (let p = 0; p < shadow.food.bucketStart[buckets]; p++) {
+      if (shadow.food.alive[shadow.food.items[p]]) alive++;
+    }
+    expect(alive).toBe(shadow.food.count);
+    expect(shadow.food.count).toBe(sim.world.food.count);
   });
 
   it('carries the pacing the worker measured back with the frame', () => {
