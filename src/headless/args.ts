@@ -1,0 +1,102 @@
+/**
+ * CLI parsing shared by the headless entry points.
+ *
+ * Every knob that matters for balance tuning is reachable from here, so tuning
+ * never means editing source and rebuilding intuitions about what changed.
+ */
+
+import { configWith, defaultConfig, foodCapForWorld } from '../config.ts';
+import type { Config } from '../config.ts';
+
+export interface CliOptions {
+  cfg: Config;
+  ticks: number;
+  every: number;
+  worlds: number;
+  seed: number;
+  out: string | null;
+  quiet: boolean;
+}
+
+/** Energy a mid-size creature actually burns per second, measured. */
+const ENERGY_PER_CREATURE_PER_SEC = 9.4;
+/**
+ * How far above bare metabolic demand to set the food rain.
+ *
+ * Below ~1x nobody banks enough to reproduce and the population lives on its
+ * immigration floor. At exactly 1x, populations converge on sessile blobs and
+ * mean speed falls to zero. At 1.4x, measured across two seeds over 700k ticks,
+ * mean population speed instead rises ~2.7x as swimming starts to pay.
+ */
+const SUPPLY_MULTIPLE = 1.4;
+
+export function autoFoodRate(cfg: Config, pop: number): number {
+  return (pop * ENERGY_PER_CREATURE_PER_SEC * SUPPLY_MULTIPLE) / cfg.food.energy;
+}
+
+export function parseArgs(argv: string[]): CliOptions {
+  const flags = new Map<string, string>();
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) continue;
+    const eq = a.indexOf('=');
+    if (eq > 0) flags.set(a.slice(2, eq), a.slice(eq + 1));
+    else flags.set(a.slice(2), argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true');
+  }
+
+  const num = (k: string, d: number): number => {
+    const v = flags.get(k);
+    return v === undefined ? d : Number(v);
+  };
+
+  const base = defaultConfig();
+  const pop = num('pop', 300);
+  const seed = num('seed', 1);
+
+  let width = 3000;
+  let height = 2000;
+  const dim = flags.get('world');
+  if (dim) {
+    const [wStr, hStr] = dim.split('x');
+    width = Number(wStr);
+    height = Number(hStr) || Number(wStr);
+  }
+
+  const cfg = configWith({
+    world: { width, height, maxCreatures: pop, seed, minPopulation: num('floor', 10) },
+    food: {
+      ratePerSecond: num('food', autoFoodRate(base, pop)),
+      cap: num('foodcap', foodCapForWorld(base, width, height)),
+    },
+    mutation: { rate: num('mut', 1) },
+  });
+
+  return {
+    cfg,
+    ticks: num('ticks', 1_000_000),
+    every: num('every', 1000),
+    worlds: num('worlds', 1),
+    seed,
+    out: flags.get('out') ?? null,
+    quiet: flags.get('quiet') === 'true',
+  };
+}
+
+export const USAGE = `
+germline headless
+
+  npm run evolve -- [options]
+
+  --worlds N     independent worlds, one per worker thread   (default 1)
+  --ticks N      ticks per world                             (default 1e6)
+  --pop N        population cap                              (default 300)
+  --floor N      population floor for immigration            (default 10)
+  --food N       food particles per second   (default: scaled to --pop)
+  --foodcap N    maximum food in the water    (default: 6 per creature)
+  --mut N        mutation rate multiplier                    (default 1)
+  --world WxH    world size in px                            (default 3000x2000)
+  --seed N       base seed; world k uses seed+k              (default 1)
+  --every N      ticks between stat rows                     (default 1000)
+  --out FILE     append JSONL here as well as stdout
+  --quiet        JSONL only, no human-readable lines
+`;

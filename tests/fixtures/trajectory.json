@@ -1,0 +1,178 @@
+{
+  "ticks": 1500,
+  "every": 250,
+  "cfg": {
+    "world": {
+      "width": 1200,
+      "height": 800,
+      "maxCreatures": 24,
+      "minPopulation": 8,
+      "seed": 4242
+    },
+    "physics": {
+      "spacing": 13,
+      "damping": 0.985,
+      "stiffness": 1,
+      "solverPasses": 2,
+      "perpDrag": 0.16,
+      "maxDragFraction": 0.9,
+      "anisotropic": true
+    },
+    "dev": {
+      "ticksPerGrowthStep": 8,
+      "settleTicks": 45,
+      "divideBias": 1.15,
+      "divideAgeWeight": 2.3,
+      "divideStepWeight": 1.5,
+      "minPlacementFactor": 0.72,
+      "retryAngles": [
+        0,
+        0.7,
+        -0.7,
+        1.4,
+        -1.4
+      ],
+      "freezeAfterFailures": 2,
+      "springRadiusFactor": 1.65,
+      "birthOffsetFactor": 0.35
+    },
+    "genome": {
+      "weightScale": 1.1,
+      "freq": [
+        0.03,
+        0.34
+      ],
+      "amp": [
+        0.05,
+        0.45
+      ],
+      "phase": [
+        0,
+        3.2
+      ],
+      "steer": [
+        -2.5,
+        2.5
+      ],
+      "repThreshold": [
+        45,
+        150
+      ],
+      "maxSteps": [
+        4,
+        15
+      ]
+    },
+    "mutation": {
+      "rate": 1,
+      "weightProb": 0.14,
+      "weightSigma": 0.32,
+      "joltProb": 0.06,
+      "joltSigma": 3,
+      "scalarSigma": 0.09,
+      "maxStepsProb": 0.2,
+      "hueDrift": 7
+    },
+    "energy": {
+      "metabolismBase": 0.01,
+      "metabolismPerCell": 0.005,
+      "metabolismPerMuscle": 0.016,
+      "childShare": 0.42,
+      "parentShare": 0.4,
+      "birthDistance": 55,
+      "decomposeProb": 0.45,
+      "satiationMultiple": 2,
+      "digestTicks": 90,
+      "immigrantEnergy": 55,
+      "immigrantTries": 60
+    },
+    "food": {
+      "ratePerSecond": 12,
+      "cap": 400,
+      "areaPerParticle": 1333,
+      "energy": 300,
+      "eatRadius": 9,
+      "bucketSize": 40
+    },
+    "sense": {
+      "interval": 7,
+      "rangeBase": 120,
+      "rangePerSensor": 70,
+      "turnClamp": 0.8,
+      "steerCurve": 0.25
+    },
+    "tickRate": 60
+  },
+  "samples": [
+    {
+      "tick": 0,
+      "pop": 8,
+      "births": 0,
+      "deaths": 0,
+      "maxGen": 0,
+      "food": 0,
+      "posSum": 9401.156602859497,
+      "posSq": 7064214.108673786
+    },
+    {
+      "tick": 250,
+      "pop": 8,
+      "births": 1,
+      "deaths": 4,
+      "maxGen": 1,
+      "food": 91,
+      "posSum": 84448.60805511475,
+      "posSq": 68454812.88988559
+    },
+    {
+      "tick": 500,
+      "pop": 9,
+      "births": 5,
+      "deaths": 8,
+      "maxGen": 2,
+      "food": 175,
+      "posSum": 180138.5507888794,
+      "posSq": 119352747.49943347
+    },
+    {
+      "tick": 750,
+      "pop": 21,
+      "births": 23,
+      "deaths": 14,
+      "maxGen": 4,
+      "food": 257,
+      "posSum": 387948.4362182617,
+      "posSq": 276697499.12901074
+    },
+    {
+      "tick": 1000,
+      "pop": 24,
+      "births": 27,
+      "deaths": 15,
+      "maxGen": 4,
+      "food": 307,
+      "posSum": 740165.2407226562,
+      "posSq": 521172489.5506729
+    },
+    {
+      "tick": 1250,
+      "pop": 24,
+      "births": 30,
+      "deaths": 18,
+      "maxGen": 4,
+      "food": 376,
+      "posSum": 739995.4488525391,
+      "posSq": 521009286.6589976
+    },
+    {
+      "tick": 1500,
+      "pop": 24,
+      "births": 31,
+      "deaths": 19,
+      "maxGen": 4,
+      "food": 399,
+      "posSum": 740115.2584228516,
+      "posSq": 521186663.5074975
+    }
+  ]
+}

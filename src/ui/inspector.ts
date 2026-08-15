@@ -1,0 +1,146 @@
+/**
+ * Click-to-inspect panel.
+ *
+ * Reads straight out of the pools for the selected slot. It shows the genome's
+ * scalar genes alongside what the body actually became, which is the most
+ * direct way to see the indirection at work: the same few numbers produce very
+ * different animals.
+ */
+
+import { CELL_TYPE_NAMES, Stage } from '../config.ts';
+import { CellType } from '../config.ts';
+import { TYPE_COLORS } from '../render/renderer.ts';
+import { G, cellBase, scalarBase } from '../sim/types.ts';
+import type { World } from '../sim/types.ts';
+
+export class Inspector {
+  private slot = -1;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly onClose: () => void,
+  ) {}
+
+  select(slot: number): void {
+    this.slot = slot;
+    this.root.classList.toggle('open', slot >= 0);
+  }
+
+  get selected(): number {
+    return this.slot;
+  }
+
+  update(w: World): void {
+    const s = this.slot;
+    if (s < 0) return;
+    if (!w.cr.alive[s]) {
+      // The creature died while selected. Say so rather than silently showing
+      // whatever moved into its slot.
+      this.root.replaceChildren(el('h2', 'creature — died'));
+      this.slot = -1;
+      setTimeout(() => {
+        this.root.classList.remove('open');
+        this.onClose();
+      }, 1200);
+      return;
+    }
+
+    const cr = w.cr;
+    const gb = scalarBase(s);
+    const g = w.scalars;
+    const rep = g[gb + G.repThreshold];
+    const energy = cr.energy[s];
+
+    const head = el('h2', `#${cr.id[s]}`);
+    const close = el('span', '×');
+    close.className = 'close';
+    close.addEventListener('click', () => {
+      this.slot = -1;
+      this.root.classList.remove('open');
+      this.onClose();
+    });
+    head.append(close);
+
+    const counts = typeCounts(w, s);
+    const frag: HTMLElement[] = [
+      head,
+      row('generation', String(cr.gen[s])),
+      row('parent', cr.parent[s] < 0 ? 'immigrant' : `#${cr.parent[s]}`),
+      row('offspring', String(cr.offspring[s])),
+      row('age', `${(((w.tick - cr.birthTick[s]) / w.cfg.tickRate) | 0)}s`),
+      row('stage', cr.stage[s] === Stage.Mature ? 'mature' : `developing ${cr.growStep[s]}`),
+      sep(),
+      row('energy', `${energy.toFixed(0)} / ${rep.toFixed(0)}`),
+      bar(Math.max(0, Math.min(1, energy / Math.max(rep, 1)))),
+      row('meals', String(cr.eaten[s])),
+      row('speed', `${(cr.speed[s] * w.cfg.tickRate).toFixed(1)} px/s`),
+      row('approach', cr.approach[s].toFixed(4)),
+      sep(),
+      row('cells', String(cr.cellCount[s])),
+    ];
+    for (let t = 0; t < CELL_TYPE_NAMES.length; t++) {
+      frag.push(typeRow(t, counts[t]));
+    }
+    frag.push(
+      sep(),
+      row('freq', g[gb + G.freq].toFixed(3)),
+      row('amp', g[gb + G.amp].toFixed(3)),
+      row('phase', g[gb + G.phase].toFixed(2)),
+      row('steer', g[gb + G.steer].toFixed(2)),
+      row('maxSteps', String(Math.round(g[gb + G.maxSteps]))),
+      row('hue', `${g[gb + G.hue].toFixed(0)}°`),
+    );
+    this.root.replaceChildren(...frag);
+  }
+}
+
+function typeCounts(w: World, s: number): number[] {
+  const counts = [0, 0, 0, 0];
+  const base = cellBase(s);
+  for (let i = base; i < base + w.cr.cellCount[s]; i++) counts[w.cell.type[i]]++;
+  return counts;
+}
+
+function el(tag: string, text: string): HTMLElement {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  return e;
+}
+
+function row(k: string, v: string): HTMLElement {
+  const d = document.createElement('div');
+  d.className = 'row';
+  const ke = el('span', k);
+  ke.className = 'k';
+  d.append(ke, el('span', v));
+  return d;
+}
+
+function typeRow(type: number, n: number): HTMLElement {
+  const d = document.createElement('div');
+  d.className = 'row';
+  const ke = document.createElement('span');
+  ke.className = 'k';
+  const sw = document.createElement('span');
+  sw.className = 'swatch';
+  sw.style.background = TYPE_COLORS[type];
+  ke.append(sw, CELL_TYPE_NAMES[type]);
+  d.append(ke, el('span', String(n)));
+  return d;
+}
+
+function bar(frac: number): HTMLElement {
+  const outer = document.createElement('div');
+  outer.className = 'bar';
+  const inner = document.createElement('div');
+  inner.style.width = `${(frac * 100).toFixed(1)}%`;
+  if (frac >= 1) inner.style.background = TYPE_COLORS[CellType.Mouth];
+  outer.append(inner);
+  return outer;
+}
+
+function sep(): HTMLElement {
+  const d = document.createElement('div');
+  d.className = 'sep';
+  return d;
+}
