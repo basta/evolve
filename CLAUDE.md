@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-npm run dev                       # browser sim, http://localhost:5173 (add /?lab for the hand-built swimmer scene)
+npm run dev                       # http://localhost:5173 -- bare / is the setup screen, /?lab the hand-built swimmer scene
 npm test                          # full suite (~20s)
 npx vitest run tests/swim.test.ts # one file
 npx vitest run -t "anisotropic"   # one test by name
@@ -40,7 +40,9 @@ src/config.ts   every tunable in one object; defaultConfig() / configWith(overri
 src/core/       rng (counter-based), sine LUT, toroidal math
 src/sim/        the simulation — no DOM, no wall clock, no Math.random
 src/render/     canvas 2D; reads the sim's arrays directly, never writes
-src/ui/         HUD, controls, inspector — plain DOM
+src/ui/         HUD, controls, inspector, setup screen — plain DOM
+src/app/        the world page, its Source, and params.ts: the query string, which
+                spells every knob like the headless flag of the same name
 src/gpu/        the WGSL port: the whole tick on the device (see below)
 src/headless/   single-world runner, worker pool, bench, trajectory recorder
 ```
@@ -111,6 +113,12 @@ execution order.
   carries the measurement that justified it in a comment — README "Deviations
   from the brief" has the long form. Don't revert one to the brief's value
   without re-measuring.
+- A tunable worth reaching from outside `config.ts` goes in `src/app/params.ts`:
+  one entry there is a query key, a control on the setup screen and the value the
+  page builds, all from the same `read`/`apply` pair. The key must be spelled like
+  the headless flag that does the same thing — `tests/params.test.ts` asserts the
+  flag exists in `args.ts`'s `USAGE`, because the setup screen prints an
+  `npm run evolve` line by copying those words across.
 - Evaluate behavioural changes over **≥1M ticks across several seeds**.
   Trajectories are noisy and non-monotonic; a 300k-tick window routinely shows
   the opposite of what a million ticks shows. `npm run evolve --worlds N` runs

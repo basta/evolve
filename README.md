@@ -9,8 +9,8 @@ body is whatever fixed point that recursive program reaches.
 
 ```bash
 npm install
-npm run dev          # browser sim at http://localhost:5173
-npm run dev          # then open /?lab for the hand-built swimmer alone
+npm run dev          # setup screen at http://localhost:5173, world one click away
+npm run dev          # or go straight in: /?pop=300, /?gpu, /?lab, /?run=/runs/w0
 npm test             # unit tests, including the drag-model regression
 npm run bench        # throughput at 90 / 300 / 600 creatures
 npm run evolve -- --worlds 8 --ticks 2e6 --pop 300
@@ -85,8 +85,9 @@ src/
   render/          canvas 2D, reads the sim's arrays directly, never writes
     camera.ts        pan/zoom; culling and LOD live in the renderer
   worker/          the sim off the main thread, and the render packet
-  app/             what the page talks to: a Source, and the run-bundle reader
-  ui/              HUD, controls, inspector, timeline — plain DOM
+  app/             what the page talks to: a Source, the run-bundle reader,
+                   the world page, and the query string it is configured by
+  ui/              HUD, controls, inspector, timeline, setup screen — plain DOM
   headless/        single-world runner, worker pool, bench, recorder, archives
 ```
 
@@ -110,6 +111,15 @@ creature to inspect it; `+`/`-`/`0` zoom in, out and to fit. `?pop=`,
 derived rather than set by hand. `?gpu` runs the world on the graphics card
 instead of in a worker, which is what makes a five-thousand-creature world
 watchable — see **On the GPU**, including what it costs you.
+
+A bare `/` is the setup screen, which writes those URLs: the mode, the engine,
+and every tunable that has a headless flag, each under the same name the flag
+uses (`src/app/params.ts` is the one place that knows them, shared with the page
+so a control and the world it builds cannot drift apart). It shows the URL it is
+building and the equivalent `npm run evolve` line next to it, because the
+browser is where you notice something and a million ticks across several seeds
+is the only place you can establish it. Anything already in the query string
+skips it, so every link above still goes straight to a world.
 
 Off-screen work is skipped: creatures are culled by centroid and radius, and
 food is walked through the simulation's own bucket hash so particles outside the
